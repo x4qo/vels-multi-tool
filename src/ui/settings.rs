@@ -384,6 +384,11 @@ impl App {
         if self.flip("Always on", "Turn Multi Instance on by itself every time the tool opens", always, x, &mut y, w) {
             launch::set_always(!always);
         }
+        y = self.slabel("Frame rate", x, y, false);
+        let max = extras::FPS_MAX.load(Relaxed);
+        if self.flip("Remove frame rate cap", "Runs Roblox at 240 FPS, the highest it allows", max, x, &mut y, w) {
+            extras::set_fps_max(!max);
+        }
         y = self.slabel("Look and sound", x, y, false);
         let f = fonts::STATE.lock().unwrap().clone();
         let y0 = y;

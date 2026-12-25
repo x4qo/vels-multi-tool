@@ -2,6 +2,7 @@ use super::util::*;
 use super::{fonts, http, proc};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,8 @@ pub struct Fps {
 }
 
 pub static FPS: LazyLock<Mutex<Fps>> = LazyLock::new(Default::default);
+pub static FPS_MAX: AtomicBool = AtomicBool::new(false);
+const TOP_FPS: i32 = 240;
 static FPS_WORK: Mutex<Option<Instant>> = Mutex::new(None);
 
 fn save_fps(f: &Fps) {
@@ -50,6 +53,21 @@ pub fn set_fps(ids: &[i64], cap: i32) {
     touch();
 }
 
+pub fn set_fps_max(on: bool) {
+    FPS_MAX.store(on, Relaxed);
+    save("fpsmax.dat", if on { "1" } else { "0" });
+    touch();
+    bg(|| apply_fps(0));
+}
+
+fn wanted(cap: i32, max: bool, base: i32) -> i32 {
+    match (cap > 0, max) {
+        (true, _) => cap,
+        (_, true) => TOP_FPS,
+        _ => base,
+    }
+}
+
 fn settings_file() -> Option<PathBuf> {
     let dir = env_path("LOCALAPPDATA")?.join("Roblox");
     std::fs::read_dir(dir)
@@ -76,9 +94,10 @@ pub fn apply_fps(user: i64) {
         return;
     }
     let mut changed_at = FPS_WORK.lock().unwrap();
+    let max = FPS_MAX.load(Relaxed);
     let (cap, mut base, last) = {
         let f = FPS.lock().unwrap();
-        if f.caps.is_empty() && f.last == 0 {
+        if f.caps.is_empty() && f.last == 0 && !max {
             return;
         }
         (f.caps.get(&user).copied().unwrap_or(0), f.base, f.last)
@@ -90,7 +109,7 @@ pub fn apply_fps(user: i64) {
     });
     let Some((path, xml, (a, b, cur))) = found else {
         static WARNED: std::sync::Once = std::sync::Once::new();
-        if cap > 0 {
+        if cap > 0 || max {
             WARNED.call_once(|| log("[!] Could not find Roblox's FPS setting, so the FPS limit was not applied. Open Roblox once and try again."));
         }
         return;
@@ -98,7 +117,7 @@ pub fn apply_fps(user: i64) {
     if cur != last {
         base = cur;
     }
-    let target = if cap > 0 { cap } else { base };
+    let target = wanted(cap, max, base);
     if target != cur {
         if let Some(t) = *changed_at {
             std::thread::sleep(Duration::from_secs(4).saturating_sub(t.elapsed()));
@@ -446,7 +465,11 @@ pub fn reset_flags() {
 }
 
 pub fn load() {
+    FPS_MAX.store(read_text("fpsmax.dat").is_some_and(|t| t.trim() == "1"), Relaxed);
     *FPS.lock().unwrap() = read_text("fps.dat").map(|t| parse_fps(&t)).unwrap_or_default();
+    if FPS_MAX.load(Relaxed) {
+        bg(|| apply_fps(0));
+    }
     *FLAGS.lock().unwrap() = read_text("fflags.dat")
         .unwrap_or_default()
         .lines()
@@ -498,10 +521,33 @@ mod tests {
     fn fps_file_and_xml() {
         let f = parse_fps("60 144\n5 30\n6 0\n7 240\n");
         assert_eq!((f.base, f.last, f.caps.len(), f.caps[&7]), (60, 144, 2, 240));
+        assert_eq!([wanted(30, true, 60), wanted(0, true, 60), wanted(0, false, 60)], [30, 240, 60]);
         let x = "<a/><int name=\"FramerateCap\">-1</int><b/>";
         let (a, b, v) = cap_span(x).unwrap();
         assert_eq!((v, &x[a..b]), (-1, "-1"));
         assert!(cap_span("<int name=\"Other\">1</int>").is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn cap_switch_on_a_fake_folder() {
+        let dir = env_path("LOCALAPPDATA").unwrap().join("Roblox");
+        assert!(dir.to_string_lossy().contains("fakelocal"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("GlobalBasicSettings_13.xml");
+        std::fs::write(&file, "<a/><int name=\"FramerateCap\">60</int><b/>").unwrap();
+        let now = || cap_span(&std::fs::read_to_string(&file).unwrap()).unwrap().2;
+        FPS.lock().unwrap().caps.insert(7, 30);
+        FPS_MAX.store(true, Relaxed);
+        apply_fps(0);
+        assert_eq!(now(), 240);
+        apply_fps(7);
+        assert_eq!(now(), 30);
+        apply_fps(1);
+        assert_eq!(now(), 240);
+        FPS_MAX.store(false, Relaxed);
+        apply_fps(0);
+        assert_eq!((now(), FPS.lock().unwrap().caps[&7]), (60, 30));
     }
 
     #[test]

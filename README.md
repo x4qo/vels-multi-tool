@@ -21,7 +21,7 @@ If you already have version 1, use its own update button. Your accounts, places,
 - **Launching:** send any number of accounts to a place, private server, public server or friend.
 - **Servers:** browse public servers by size, ping and region, and rejoin from history.
 - **Window layout:** arrange open clients in a grid.
-- **Roblox client:** switch versions, set FPS limits per account, change the font, cursor and sounds, and edit the allowed fast flags.
+- **Roblox client:** switch versions, remove the frame rate cap or limit it per account, change the font, cursor and sounds, and edit the allowed fast flags.
 - **Anti-AFK:** off by default. Clicks in each Roblox window every 18 minutes.
 - **Discord:** optional Rich Presence with the game's name and picture.
 - **Updates:** checks this repository at startup and offers new builds. Auto-update installs them without asking.
