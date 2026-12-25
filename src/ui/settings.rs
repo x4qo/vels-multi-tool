@@ -386,7 +386,7 @@ impl App {
         }
         y = self.slabel("Frame rate", x, y, false);
         let max = extras::FPS_MAX.load(Relaxed);
-        if self.flip("Remove frame rate cap", "Runs Roblox at 240 FPS, the highest it allows", max, x, &mut y, w) {
+        if self.flip("Remove frame rate cap", "Lets Roblox run as fast as your PC can", max, x, &mut y, w) {
             extras::set_fps_max(!max);
         }
         y = self.slabel("Look and sound", x, y, false);

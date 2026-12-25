@@ -15,7 +15,7 @@ pub struct Fps {
 
 pub static FPS: LazyLock<Mutex<Fps>> = LazyLock::new(Default::default);
 pub static FPS_MAX: AtomicBool = AtomicBool::new(false);
-const TOP_FPS: i32 = 240;
+const TOP_FPS: i32 = 9999;
 static FPS_WORK: Mutex<Option<Instant>> = Mutex::new(None);
 
 fn save_fps(f: &Fps) {
@@ -114,7 +114,7 @@ pub fn apply_fps(user: i64) {
         }
         return;
     };
-    if cur != last {
+    if cur != last && last != TOP_FPS {
         base = cur;
     }
     let target = wanted(cap, max, base);
@@ -521,7 +521,7 @@ mod tests {
     fn fps_file_and_xml() {
         let f = parse_fps("60 144\n5 30\n6 0\n7 240\n");
         assert_eq!((f.base, f.last, f.caps.len(), f.caps[&7]), (60, 144, 2, 240));
-        assert_eq!([wanted(30, true, 60), wanted(0, true, 60), wanted(0, false, 60)], [30, 240, 60]);
+        assert_eq!([wanted(30, true, 60), wanted(0, true, 60), wanted(0, false, 60)], [30, TOP_FPS, 60]);
         let x = "<a/><int name=\"FramerateCap\">-1</int><b/>";
         let (a, b, v) = cap_span(x).unwrap();
         assert_eq!((v, &x[a..b]), (-1, "-1"));
@@ -540,11 +540,15 @@ mod tests {
         FPS.lock().unwrap().caps.insert(7, 30);
         FPS_MAX.store(true, Relaxed);
         apply_fps(0);
-        assert_eq!(now(), 240);
+        assert_eq!(now(), 9999);
+        std::fs::write(&file, "<a/><int name=\"FramerateCap\">-1</int><b/>").unwrap();
+        apply_fps(0);
+        assert_eq!(now(), 9999);
         apply_fps(7);
         assert_eq!(now(), 30);
         apply_fps(1);
-        assert_eq!(now(), 240);
+        assert_eq!(now(), 9999);
+        std::fs::write(&file, "<a/><int name=\"FramerateCap\">240</int><b/>").unwrap();
         FPS_MAX.store(false, Relaxed);
         apply_fps(0);
         assert_eq!((now(), FPS.lock().unwrap().caps[&7]), (60, 30));
