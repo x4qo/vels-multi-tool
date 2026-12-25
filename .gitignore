@@ -1,0 +1,14 @@
+/target/
+/app/
+*.dat
+*.dat.*
+*.log
+*.exe.*
+*.bak
+customfont.ttf
+/mods/
+/Builds/
+/ui_fonts/
+/chrome_login_data/
+/web_profiles/
+/webview2_data*/
