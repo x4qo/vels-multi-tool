@@ -197,10 +197,11 @@ impl App {
         let t = &self.th;
         match k {
             K::Normal => ([t.panel2, t.line2, t.text], [t.hover, t.edge, t.text]),
-            K::Primary => ([t.accent, t.accent, t.ink], {
-                let c = t.accent.mix(WHITE, 0.25);
-                [c, c, t.ink]
-            }),
+            K::Primary => {
+                let (c, ink) = if t.xmas { (hex(0xeef0f4), hex(0x101114)) } else { (t.accent, t.ink) };
+                let v = c.mix(WHITE, 0.25);
+                ([c, c, ink], [v, v, ink])
+            }
             K::Danger => ([t.panel2, t.line2, t.red], [t.bad_bg, t.bad_line, t.red]),
             K::Solid => ([hex(0xe05555), hex(0xe05555), WHITE], [hex(0xea6363), hex(0xea6363), WHITE]),
             K::Good => ([t.panel2, t.line2, t.green], [t.good_bg, t.good_line, t.green]),

@@ -2,13 +2,14 @@ use super::gfx::{BLACK, C, WHITE, hex};
 use crate::engine::util;
 use std::collections::BTreeMap;
 
-pub const THEMES: [(&str, &str, u32, [u32; 13]); 6] = [
+pub const THEMES: [(&str, &str, u32, [u32; 13]); 7] = [
     ("graphite", "Graphite", 0x15171b, [0x0b0c0e, 0x0f1013, 0x131418, 0x181a1f, 0x1e2026, 0x212329, 0x2c2f37, 0xf2f4f7, 0xd3d7de, 0xa6acb8, 0x7c8290, 0x0e0f12, 0x1c1e23]),
     ("obsidian", "Obsidian", 0x050506, [0x050506, 0x0a0a0c, 0x0d0e10, 0x131417, 0x191a1e, 0x1c1d21, 0x26272d, 0xf2f4f7, 0xd3d7de, 0xa2a8b4, 0x787e8b, 0x070708, 0x17181c]),
     ("midnight", "Midnight", 0x0b1020, [0x0a0d17, 0x0d111d, 0x121727, 0x171d31, 0x1d2540, 0x1f273c, 0x2b3550, 0xeef1fc, 0xcbd2e8, 0x9aa4c2, 0x727ea0, 0x0c101d, 0x1a2138]),
     ("storm", "Storm", 0x161a22, [0x0f1218, 0x141821, 0x191e28, 0x1f2532, 0x262d3c, 0x272e3b, 0x333c4c, 0xf1f4f9, 0xd2d8e2, 0xa3abbb, 0x79808f, 0x12151d, 0x212836]),
     ("slate", "Slate", 0x1b1f26, [0x14171c, 0x191d23, 0x1e232b, 0x252b34, 0x2d3540, 0x2c333d, 0x3a424f, 0xf3f5f9, 0xd5dbe4, 0xa6aeba, 0x7d8490, 0x171b21, 0x262d38]),
     ("latte", "Latte", 0xf3f1ec, [0xeceae4, 0xf4f2ee, 0xfaf9f6, 0xf0eee9, 0xe6e3dc, 0xdcd8d0, 0xcbc6bc, 0x22252b, 0x4a4f59, 0x6f7480, 0x9a9ea8, 0xf6f4f0, 0xe4e1d9]),
+    ("christmas", "Christmas", 0x234a86, [0x0a1226, 0x0c1630, 0x101c3a, 0x182748, 0x21335a, 0x223459, 0x304670, 0xf6f8ff, 0xdbe4f6, 0xb3c1de, 0x8fa0c4, 0x0a1124, 0x1a2a4c]),
 ];
 
 pub const ACCENTS: [(u32, &str); 9] = [
@@ -189,6 +190,8 @@ pub struct Theme {
     pub warn_line: C,
     pub glow: C,
     pub light: bool,
+    pub card: C,
+    pub xmas: bool,
 }
 
 impl Theme {
@@ -219,11 +222,13 @@ impl Theme {
         let light = v[2].luma() >= 0.55;
         let graphite = p.theme == "graphite";
         let accent = hex(p.accent);
+        let xmas = p.theme == "christmas";
+        let accent = if xmas && p.accent == 0xeef0f4 { hex(0xffd27a) } else { accent };
         let accent = if light && accent.luma() > 0.8 { v[7] } else { accent };
         let (green, red, amber) = if light { (hex(0x1f9d63), hex(0xd64545), hex(0xb97a10)) } else { (hex(0x43d18f), hex(0xf06b6b), hex(0xf2b552)) };
         let pick = |dark: u32, l: C| if graphite { hex(dark) } else { l };
         let tint = |dark: u32, c: C, k: f32| if light { v[2].mix(c, k) } else { hex(dark) };
-        Theme {
+        let out = Theme {
             bg: v[0],
             bg2: v[1],
             panel: v[2],
@@ -261,6 +266,35 @@ impl Theme {
             warn_line: tint(0x5a4520, amber, 0.45),
             glow: if p.glow { accent } else { super::gfx::NONE },
             light,
+            card: v[2],
+            xmas,
+        };
+        if !xmas {
+            return out;
+        }
+        let ice = hex(0xcfe0ff);
+        Theme {
+            card: hex(0x0b1531).a(0.74),
+            top: hex(0x080f22).a(0.8),
+            bg2: hex(0x050a1a).a(0.34),
+            panel2: ice.a(0.075),
+            hover: ice.a(0.15),
+            line: ice.a(0.14),
+            line2: ice.a(0.2),
+            edge: ice.a(0.36),
+            focus: ice.a(0.6),
+            sk: ice.a(0.1),
+            row: ice.a(0.07),
+            picked: ice.a(0.14),
+            track: ice.a(0.22),
+            mi_hover: ice.a(0.12),
+            good_bg: green.a(0.15),
+            good_line: green.a(0.5),
+            bad_bg: red.a(0.15),
+            bad_line: red.a(0.5),
+            warn_bg: amber.a(0.15),
+            warn_line: amber.a(0.5),
+            ..out
         }
     }
 }

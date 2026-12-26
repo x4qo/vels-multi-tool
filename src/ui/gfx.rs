@@ -211,6 +211,9 @@ pub struct Gfx {
     images: HashMap<(usize, u32), (Option<ID2D1BitmapBrush>, u32, Option<Arc<Vec<u8>>>)>,
     shadows: HashMap<(u32, u32, u32), ID2D1Bitmap>,
     backdrop: Option<(ID2D1BitmapRenderTarget, ID2D1BitmapRenderTarget)>,
+    scene: Option<ID2D1Bitmap>,
+    base: Option<ID2D1Bitmap>,
+    softs: HashMap<u32, ID2D1RadialGradientBrush>,
     pub faces: Faces,
     pub scale: f32,
     pub size: (u32, u32),
@@ -278,6 +281,9 @@ impl Gfx {
                 images: HashMap::new(),
                 shadows: HashMap::new(),
                 backdrop: None,
+                scene: None,
+                base: None,
+                softs: HashMap::new(),
                 faces: Faces { custom: false, soft: true, ui: (wz("Segoe UI"), None), mono: wz("Consolas"), previews: HashMap::new(), metrics: (1.079, 0.251), heaviest: 900 },
                 scale: 1.0,
                 size: (1, 1),
@@ -384,6 +390,9 @@ impl Gfx {
         self.shadows.clear();
         self.texts.clear();
         self.backdrop = None;
+        self.scene = None;
+        self.base = None;
+        self.softs.clear();
         self.rt = None;
         self.win = None;
     }
@@ -454,6 +463,9 @@ impl Gfx {
             w.BeginDraw();
             w.SetTransform(&m_identity());
             self.text_mode();
+        }
+        if self.dirty.is_some() {
+            self.base_draw();
         }
         if let Some(d) = self.dirty {
             self.clip(d);
@@ -700,6 +712,132 @@ impl Gfx {
             let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: q.x, y: q.y }, endPoint: end };
             if let Ok(b) = rt.CreateLinearGradientBrush(&p, None, &s) {
                 rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: self.snap(q).d2d(), radiusX: rad, radiusY: rad }, &b);
+            }
+        }
+    }
+
+    fn path(&self, p: &[(f32, f32)], closed: bool) -> Option<ID2D1PathGeometry> {
+        unsafe {
+            let g = self.d2d.CreatePathGeometry().ok()?;
+            let s = g.Open().ok()?;
+            let v: Vec<Vector2> = p.iter().map(|p| Vector2 { x: p.0, y: p.1 }).collect();
+            s.BeginFigure(*v.first()?, if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+            s.AddLines(&v[1..]);
+            s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+            s.Close().ok()?;
+            Some(g)
+        }
+    }
+
+    pub fn poly(&self, p: &[(f32, f32)], a: C, z: C, y0: f32, y1: f32) {
+        let (Some(g), Some(rt)) = (self.path(p, true), &self.rt) else { return };
+        unsafe {
+            let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: a.d2d(self.alpha) }, D2D1_GRADIENT_STOP { position: 1.0, color: z.d2d(self.alpha) }];
+            let Ok(s) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+            let b = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: 0.0, y: y0 }, endPoint: Vector2 { x: 0.0, y: y1 } };
+            if let Ok(b) = rt.CreateLinearGradientBrush(&b, None, &s) {
+                rt.FillGeometry(&g, &b, None);
+            }
+        }
+    }
+
+    pub fn line(&self, p: &[(f32, f32)], c: C, w: f32) {
+        if let (Some(g), Some((rt, b))) = (self.path(p, false), self.ink(c)) {
+            unsafe { rt.DrawGeometry(&g, b, w, &self.round) }
+        }
+    }
+
+    pub fn oval(&self, x: f32, y: f32, rx: f32, ry: f32, c: C) {
+        if let Some((rt, b)) = self.ink(c) {
+            unsafe { rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { x, y }, radiusX: rx, radiusY: ry }, b) }
+        }
+    }
+
+    pub fn glow(&mut self, x: f32, y: f32, rx: f32, ry: f32, c: C) {
+        if c.a <= 0.0 || self.hidden(&r(x - rx, y - ry, rx * 2.0, ry * 2.0)) {
+            return;
+        }
+        let Some(rt) = self.rt.clone() else { return };
+        let k = c.u32();
+        unsafe {
+            if !self.softs.contains_key(&k) {
+                let stops = [(0.0, 1.0), (0.25, 0.62), (0.5, 0.27), (0.75, 0.07), (1.0, 0.0)].map(|(p, a)| D2D1_GRADIENT_STOP { position: p, color: D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a } });
+                let Ok(s) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+                let Ok(b) = rt.CreateRadialGradientBrush(&D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { radiusX: 1.0, radiusY: 1.0, ..Default::default() }, None, &s) else { return };
+                self.softs.insert(k, b);
+            }
+            let b = &self.softs[&k];
+            b.SetCenter(Vector2 { x, y });
+            b.SetRadiusX(rx);
+            b.SetRadiusY(ry);
+            b.SetOpacity(c.a * self.alpha);
+            rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { x, y }, radiusX: rx, radiusY: ry }, b);
+        }
+    }
+
+    pub fn has_base(&self) -> bool {
+        self.base.as_ref().is_some_and(|b| {
+            let s = unsafe { b.GetPixelSize() };
+            (s.width, s.height) == self.size
+        })
+    }
+
+    pub fn drop_base(&mut self) {
+        self.base = None;
+        self.scene = None;
+    }
+
+    pub fn base_draw(&self) {
+        let (w, h) = self.wh();
+        if let (Some(rt), Some(b)) = (&self.rt, &self.base) {
+            unsafe { rt.DrawBitmap(b, Some(&r(0.0, 0.0, w, h).d2d()), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None) }
+        }
+    }
+
+    pub fn base_save(&mut self) {
+        while !self.clips.is_empty() {
+            self.unclip();
+        }
+        self.dirty = None;
+        let Some(rt) = self.rt.clone() else { return };
+        unsafe {
+            if !self.has_base() {
+                let p = D2D1_BITMAP_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                    dpiX: 96.0 * self.scale,
+                    dpiY: 96.0 * self.scale,
+                };
+                self.base = rt.CreateBitmap(D2D_SIZE_U { width: self.size.0, height: self.size.1 }, None, 0, &p).ok();
+            }
+            if self.base.as_ref().is_some_and(|b| b.CopyFromRenderTarget(None, &rt, None).is_err()) {
+                self.base = None;
+            }
+        }
+    }
+
+    pub fn scene(&mut self, f: impl FnOnce(&mut Gfx)) {
+        let (w, h) = self.wh();
+        let Some(main) = self.rt.clone() else { return };
+        unsafe {
+            let fits = self.scene.as_ref().is_some_and(|b| {
+                let s = b.GetPixelSize();
+                (s.width, s.height) == self.size
+            });
+            if !fits {
+                let px = D2D_SIZE_U { width: self.size.0, height: self.size.1 };
+                let Ok(t) = main.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: w, height: h }), Some(&px), None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE) else { return };
+                let (clips, dirty, alpha) = (std::mem::take(&mut self.clips), self.dirty.take(), std::mem::replace(&mut self.alpha, 1.0));
+                let xf = std::mem::replace(&mut self.xf, vec![m_identity()]);
+                self.rt = t.cast().ok();
+                t.BeginDraw();
+                f(self);
+                let _ = t.EndDraw(None, None);
+                self.scene = t.GetBitmap().ok();
+                self.rt = Some(main.clone());
+                (self.clips, self.dirty, self.alpha, self.xf) = (clips, dirty, alpha, xf);
+            }
+            if let Some(b) = &self.scene {
+                main.DrawBitmap(b, Some(&r(0.0, 0.0, w, h).d2d()), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
             }
         }
     }

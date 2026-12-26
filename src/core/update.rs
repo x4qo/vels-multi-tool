@@ -28,7 +28,7 @@ pub struct State {
 pub static STATE: Mutex<State> = Mutex::new(State { stage: Stage::Idle, text: String::new(), progress: 0.0, prompt: false, sha: String::new() });
 pub static NOTIFY: AtomicBool = AtomicBool::new(true);
 pub static AUTO: AtomicBool = AtomicBool::new(false);
-const MARK: &[u8] = b"VelsMultiTool native build";
+static MARK: &[u8] = b"VelsMultiTool native build";
 const ACCEPT: [(&str, &str); 1] = [("Accept", "application/vnd.github+json")];
 
 pub fn load() {
@@ -68,7 +68,8 @@ pub fn blob_sha(data: &[u8]) -> String {
 }
 
 fn has_mark(data: &[u8]) -> bool {
-    data.windows(MARK.len()).any(|w| w == MARK)
+    let mark = std::hint::black_box(MARK);
+    data.windows(mark.len()).any(|w| w == mark)
 }
 
 pub fn iso_time(s: &str) -> Option<i64> {

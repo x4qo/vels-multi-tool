@@ -564,7 +564,7 @@ pub fn run() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            let step = with(|a| if a.moving { 10 } else if a.slow { 32 } else { 0 }).unwrap_or(0);
+            let step = with(|a| if a.moving { 10 } else if a.slow { 32 } else if a.snowing() { 33 } else { 0 }).unwrap_or(0);
             if step == 0 || IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
                 let left = with(|a| a.wake - a.time()).unwrap_or(f64::MAX);
                 if left > 1e6 || IsIconic(h).as_bool() {
@@ -589,6 +589,10 @@ pub fn run() {
                 let _ = DwmFlush();
             }
             last = std::time::Instant::now();
+            if step == 33 && with(|a| a.wake > a.time()).unwrap_or(true) {
+                with(|a| a.snow_frame());
+                continue;
+            }
             redraw(h);
             let _ = UpdateWindow(h);
         }

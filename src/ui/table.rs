@@ -228,7 +228,12 @@ impl App {
         let s = self.s.clone();
         let tight = self.p.compact;
         let rad = self.rad(14.0, Sh::Card);
-        self.g.boxed(q, rad, t0.panel, t0.line);
+        self.g.boxed(q, rad, t0.card, t0.line);
+        self.caps.push((q, rad));
+        if t0.xmas {
+            let c = hex(0x0b1531);
+            self.g.grad(r(q.x + 1.0, q.y + q.h * 0.4, q.w - 2.0, q.h * 0.6 - 1.0), rad - 1.0, c.a(0.0), c.a(0.5), true);
+        }
         let hair = self.g.hair();
         let py = if tight { 9.0 } else { 12.0 };
         let n = self.sel.len();
@@ -245,13 +250,21 @@ impl App {
         x += cw + 10.0;
         let ids = self.picked();
         let all = n > 0 && s.accs.iter().filter(|a| self.sel.contains(&a.id)).all(|a| a.pri);
-        let bs = [
-            btn(if all { "Unprioritise" } else { "Prioritise" }).icon("star").sm().off(n == 0),
-            btn("Group").icon("folder").sm().off(n == 0),
-            btn("Browser").icon("globe").sm().k(K::Good).off(n == 0),
-            btn("Delete").icon("trash").sm().k(K::Danger).off(n == 0),
+        let names = [if all { "Unprioritise" } else { "Prioritise" }, "Group", "Browser", "Delete"];
+        let mut bs = [
+            btn(names[0]).icon("star").sm().off(n == 0),
+            btn(names[1]).icon("folder").sm().off(n == 0),
+            btn(names[2]).icon("globe").sm().k(K::Good).off(n == 0),
+            btn(names[3]).icon("trash").sm().k(K::Danger).off(n == 0),
         ];
-        let ws = bs.map(|b| self.btn_w(&b));
+        let mut ws = bs.map(|b| self.btn_w(&b));
+        if q.right() - 55.0 - ws.iter().sum::<f32>() - x < 150.0 {
+            for i in 0..4 {
+                bs[i].s = "";
+                bs[i].tip = names[i];
+                ws[i] = 32.0;
+            }
+        }
         let mut bx = q.right() - 15.0 - ws.iter().sum::<f32>() - 30.0;
         let sw = 230f32.min(bx - 10.0 - x);
         if self.field(SEARCH, r(x, y, sw, 32.0), fld("search", "Search accounts", 60)).changed {

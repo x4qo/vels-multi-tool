@@ -20,6 +20,11 @@ pub fn job_link(s: &str, current: i64) -> Option<(i64, String)> {
     Some((place, low.get(at..at + 36)?.to_string()))
 }
 
+fn untag(s: &str) -> &str {
+    let v = s.strip_prefix('[').and_then(|v| v.split_once(']')).map_or("", |v| v.1.trim());
+    if v.is_empty() { s } else { v }
+}
+
 impl App {
     fn enter(&mut self, k: u64, delay: f32, ms: f32, dy: f32) -> Option<f32> {
         let v = ease(Ease::Slow, self.since(k, delay, ms));
@@ -39,12 +44,13 @@ impl App {
     }
 
     pub fn home(&mut self, w: f32, h: f32) {
+        self.winter(w, h);
         let e = self.enter(ENTER, 0.0, 500.0, -10.0);
         self.top_bar(w);
         self.leave(e);
         let tight = self.p.compact;
         let (px, py, gap) = if tight { (16.0, 12.0, 12.0) } else { (20.0, 16.0, 16.0) };
-        let y = self.top_h() + 1.0 + py;
+        let y = self.top_h() + 1.0 + py + if self.th.xmas { 11.0 } else { 0.0 };
         let wide = w > 1180.0;
         let sw = if wide { 372.0 } else { 330.0 };
         let body = h - y - py;
@@ -53,6 +59,7 @@ impl App {
         let e = self.enter(ENTER, 80.0, 550.0, 10.0);
         self.accounts_card(q, wide);
         self.leave(e);
+        self.winter_top(w, self.top_h());
     }
 
     fn top_bar(&mut self, w: f32) {
@@ -201,11 +208,12 @@ impl App {
         let pad = if self.p.compact { 11.0 } else { 14.0 };
         let h = self.heights.get(&id("card", n)).copied().unwrap_or(100.0);
         let rad = self.rad(14.0, Sh::Card);
-        self.g.boxed(r(x, y, w, h), rad, t0.panel, t0.line);
+        self.g.boxed(r(x, y, w, h), rad, t0.card, t0.line);
+        self.caps.push((r(x, y, w, h), rad));
         let y = y + 1.0 + pad;
         self.g.icon(icon, r(x + 1.0 + pad, y + 6.5, 15.0, 15.0), t0.muted);
         self.g.text(title, r(x + 24.0 + pad, y, 160.0, 28.0), t(13.0, W::Name, t0.text).track(-0.005));
-        y + 28.0 + if self.p.compact { 8.0 } else { 12.0 }
+        y + 28.0 + if self.p.compact { 8.0 } else { 10.0 }
     }
     fn card_end(&mut self, n: i64, top: f32, y: f32) -> f32 {
         let pad = if self.p.compact { 12.0 } else { 15.0 };
@@ -241,7 +249,13 @@ impl App {
         let y0 = self.scroll(k, v);
         let mut cy = y0;
         type Card = fn(&mut App, f32, f32, f32) -> f32;
-        for (i, f) in [App::card_target as Card, App::card_private, App::card_add, App::card_client].into_iter().enumerate() {
+        let z = if self.p.compact { 64.0 } else { 72.0 };
+        let grow = (self.heights.get(&id("hero", 9)).copied().unwrap_or(z) - z).max(0.0);
+        let (tall, low) = if self.p.compact { (586.0 + grow, 448.0 + grow) } else { (634.0 + grow, 489.0 + grow) };
+        let short = h < tall + 68.0;
+        self.fav_rows = (((h - if short { low } else { tall }) / 34.0).floor() as usize).clamp(1, 8);
+        let cards: &[Card] = if short { &[App::card_target, App::card_private, App::card_more] } else { &[App::card_target, App::card_private, App::card_add, App::card_client] };
+        for (i, f) in cards.iter().enumerate() {
             let e = self.enter(ENTER, i as f32 * 60.0, 550.0, 10.0);
             cy = f(self, x, cy, w) + gap;
             self.leave(e);
@@ -249,8 +263,11 @@ impl App {
         let total = cy - y0 + 22.0;
         let ty = if total < h { y0 + h - 22.0 } else { cy };
         let t0 = self.th;
-        let (a, b) = (t(11.0, W::Norm, t0.dim), t(11.0, W::Bold, t0.muted));
+        let (a, b) = if t0.xmas { (t(11.0, W::Norm, t0.soft), t(11.0, W::Bold, t0.text)) } else { (t(11.0, W::Norm, t0.dim), t(11.0, W::Bold, t0.muted)) };
         let cw = self.g.width("credits to ", a) + self.g.width("vzqnx", b);
+        if t0.xmas {
+            self.lids.push(r(x + (w - cw) / 2.0, ty + 3.0, cw, 16.0));
+        }
         self.runs(x + (w - cw) / 2.0, ty, 22.0, &[("credits to ", a), ("vzqnx", b)]);
         self.scroll_end(k, total, x + w);
     }
@@ -278,7 +295,8 @@ impl App {
         }
         let mut y = self.hero(x, y, w) + 10.0;
 
-        let e = self.field(PLACE_ID, r(x, y, w - 42.0, 34.0), edit::F { digits: true, ..fld("hash", "Place ID", 20) });
+        let iw = 146f32.min(w * 0.44);
+        let e = self.field(PLACE_ID, r(x, y, iw, 34.0), edit::F { digits: true, ..fld("hash", "Place ID", 20) });
         if e.changed {
             self.place_due = Some(self.now + 0.45);
         }
@@ -310,15 +328,14 @@ impl App {
             let named = self.field_text(PLACE_NAME).trim().to_string();
             places::favourite(typed, !fav, if named.is_empty() { &best_name } else { &named });
         }
-        y += 44.0;
         let ph = if pid <= 0 {
             "Set a Place ID first".to_string()
         } else if best_name.is_empty() {
             "Name this place".into()
         } else {
-            format!("Name this place (e.g. {best_name})")
+            best_name.clone()
         };
-        let e = self.field(PLACE_NAME, r(x, y, w, 34.0), edit::F { off: pid <= 0 && self.place_due.is_none(), ..fld("pencil", &ph, 60) });
+        let e = self.field(PLACE_NAME, r(x + iw + 8.0, y, w - iw - 50.0, 34.0), edit::F { off: pid <= 0 && self.place_due.is_none(), ..fld("pencil", &ph, 60) });
         if e.enter {
             self.focus = 0;
         }
@@ -331,79 +348,73 @@ impl App {
         y += 34.0;
         let favs: Vec<_> = s.saved.iter().filter(|p| p.fav).collect();
         if !favs.is_empty() {
-            self.label("Favourites", x, y + 13.0);
-            y += 35.0;
-            let mut cx = x;
-            for f in favs {
+            y += 10.0;
+            let cw = (w - 6.0) / 2.0;
+            let room = self.fav_rows * 2;
+            let more = favs.len() > room;
+            let shown = if more { room - 1 } else { favs.len() };
+            let rad = self.rad(8.0, Sh::Pill);
+            for (i, f) in favs.iter().take(shown).enumerate() {
                 let name = if f.name.is_empty() { f.id.to_string() } else { f.name.clone() };
-                let st = t(12.0, W::Norm, t0.text);
-                let cw = (self.g.width(&name, st) + 40.0).ceil().min(w);
-                if cx > x && cx + cw > x + w {
-                    cx = x;
-                    y += 34.0;
-                }
-                let q = r(cx, y, cw, 28.0);
+                let q = r(self.g.px(x + (i % 2) as f32 * (cw + 6.0)), y + (i / 2) as f32 * 34.0, cw, 28.0);
                 let k = id("pchip", f.id);
-                let p = self.press(k, q, Cur::Hand, &format!("Place {}", f.id));
+                let p = self.press(k, q, Cur::Hand, &format!("{name}\nPlace {}", f.id));
                 let on = self.anim(k ^ 0x33, (f.id == pid) as u8 as f32, 220.0, Ease::Out);
-                let rad = self.rad(8.0, Sh::Pill);
                 self.g.boxed(q, rad, t0.panel2.mix(t0.hover, p.hov).mix(t0.picked, on), t0.line2.mix(t0.edge, p.hov).mix(t0.focus, on));
-                self.g.icon_ex("star", r(q.x + 11.0, q.cy() - 6.0, 12.0, 12.0), t0.amber, 2.0, t0.amber, 0.0);
-                self.g.text(&name, r(q.x + 29.0, q.y, cw - 38.0, 28.0), st);
+                self.g.icon_ex("star", r(q.x + 10.0, q.cy() - 6.0, 12.0, 12.0), t0.amber, 2.0, t0.amber, 0.0);
+                self.g.text(untag(&name), r(q.x + 28.0, q.y, cw - 36.0, 28.0), t(12.0, W::Norm, t0.text));
                 if p.click {
                     self.go_place(f.id);
                 }
-                cx += cw + 6.0;
             }
-            y += 28.0;
+            if more {
+                let q = r(self.g.px(x + cw + 6.0), y + (room / 2 - 1) as f32 * 34.0, cw, 28.0);
+                let mk = id("favmore", 0);
+                if self.btn(mk, q, btn(&format!("{} more", favs.len() - shown)).icon("bookmark").sm()) {
+                    self.popup(PopKind::Saved, q, mk, 310.0, true);
+                }
+            }
+            y += (shown + more as usize).div_ceil(2) as f32 * 34.0 - 6.0;
         }
         y += 10.0;
-        let q = r(x, y, w, 52.0);
-        let k = id("best", 0);
-        let p = self.press(k, q, Cur::Hand, "When on, Launch Selected joins the lowest-ping public server instead of letting Roblox pick.");
-        let v = self.anim(k ^ 0x33, s.best as u8 as f32, 220.0, Ease::Out);
-        let rad = self.rad(10.0, Sh::Tile);
-        self.g.boxed(q, rad, t0.bg2.mix(t0.hover, p.hov).mix(t0.good_bg, v), t0.line2.mix(t0.edge, p.hov).mix(t0.good_line, v));
-        self.g.icon("gauge", r(x + 12.0, q.cy() - 9.0, 18.0, 18.0), t0.muted.mix(t0.green, v));
-        self.g.text("Join best-ping server", r(x + 41.0, y + 9.0, w - 100.0, 17.0), t(12.5, W::Bold, t0.text));
-        self.g.text("Picks the fastest public server", r(x + 41.0, y + 27.0, w - 100.0, 15.0), t(11.0, W::Norm, t0.muted));
-        self.sw(k, q.right() - 46.0, q.cy(), s.best, true);
-        if p.click {
+        let hw = (w - 6.0) / 2.0;
+        if self.toggle_btn(id("best", 0), r(x, y, hw, 34.0), "Best ping", s.best, false, "When on, Launch Selected joins the lowest-ping public server instead of letting Roblox pick.") {
             places::set_best(!s.best);
         }
-        y += 62.0;
         let has = s.last.is_some();
         let tip = match &s.last {
             Some(l) => format!("Relaunch the selected accounts (or the top one) into the last server you joined (place {})", l.0),
             None => "No last server yet — launch into a chosen server first".into(),
         };
-        let hb = btn("History").icon("history").tip("Servers you joined before — pick one to go back in");
-        let hw = self.btn_w(&hb);
-        if self.btn(id("rejoin", 0), r(x, y, w - hw - 8.0, 34.0), btn("Rejoin last server").icon("rewind").k(K::Good).off(!has).tip(&tip)) {
+        if self.btn(id("rejoin", 0), r(self.g.px(x + hw + 6.0), y, hw, 34.0), btn("Rejoin last").icon("rewind").k(K::Good).off(!has).tip(&tip)) {
             launch::rejoin_last(&self.picked());
         }
-        if self.btn(id("history", 0), r(x + w - hw, y, hw, 34.0), hb) {
-            self.open(M::History);
-        }
-        y += 44.0;
-        let row = [
-            (id("servers", 0), btn("Servers").icon("server").tip("Browse this place's public servers by players, ping and region")),
-            (id("friends", 0), btn("Friends").icon("users").tip("See which friends are in a game and join them")),
-            (id("playtime", 0), btn("Playtime").icon("clock").tip("Time played per game and account")),
+        y += 40.0;
+        let tiles: [(&'static str, &str, &str); 4] = [
+            ("server", "Servers", "Browse this place's public servers by players, ping and region"),
+            ("users", "Friends", "See which friends are in a game and join them"),
+            ("history", "History", "Servers you joined before — pick one to go back in"),
+            ("clock", "Playtime", "Time played per game and account"),
         ];
-        match self.split_row(x, y, w, &row) {
-            Some(0) => self.ask_servers(),
-            Some(1) => self.ask_friends(),
-            Some(_) => self.open(M::Playtime(0)),
-            None => {}
+        let tw = (w - 18.0) / 4.0;
+        for (i, (ic, l, tip)) in tiles.into_iter().enumerate() {
+            let q = r(x + i as f32 * (tw + 6.0), y, tw, 48.0);
+            if self.tile(id("look", i as i64), q, ic, l, t0.soft, false, tip) {
+                match i {
+                    0 => self.ask_servers(),
+                    1 => self.ask_friends(),
+                    2 => self.open(M::History),
+                    _ => self.open(M::Playtime(0)),
+                }
+            }
         }
-        self.card_end(0, top, y + 34.0)
+        self.card_end(0, top, y + 48.0)
     }
 
     fn hero(&mut self, x: f32, y: f32, w: f32) -> f32 {
         let t0 = self.th;
         let s = self.s.clone();
-        let z: f32 = if self.p.compact { 68.0 } else { 88.0 };
+        let z: f32 = if self.p.compact { 64.0 } else { 72.0 };
         let hk = id("hero", 9);
         let th = self.heights.get(&hk).copied().unwrap_or(60.0);
         let h = z.max(th);
@@ -457,7 +468,7 @@ impl App {
                     self.g.text(&nm, r(tx + 29.0 + lw, q.y, cw - lw - 37.0, 22.0), z);
                     ty += 28.0;
                 }
-                let stats = [(p.playing, " playing"), (p.visits, " visits"), (p.favourites, " favourites")];
+                let stats = [(p.playing, " playing"), (p.visits, " visits"), (p.favourites, " favs")];
                 let (bs, ns) = (t(12.0, W::Btn, t0.text).tnum(), t(12.0, W::Norm, t0.muted));
                 let mut sx = tx;
                 let mut any = false;
@@ -472,8 +483,7 @@ impl App {
                         ty += 7.0;
                         any = true;
                     } else if sx + sw > tx + tw {
-                        sx = tx;
-                        ty += 21.4;
+                        break;
                     }
                     let mut dx = sx;
                     if live {
@@ -482,7 +492,7 @@ impl App {
                         dx += 13.0;
                     }
                     self.runs(dx, ty, 17.4, &[(&v, if live { T { c: t0.green, ..bs } } else { bs }), (l, ns)]);
-                    sx += sw + 12.0;
+                    sx += sw + 9.0;
                 }
                 if any {
                     ty += 17.4;
@@ -511,8 +521,9 @@ impl App {
         }
         let ub = btn("Use").off(s.resolving);
         let uw = self.btn_w(&ub);
-        let e = self.field(PS_LINK, r(x, y, w - uw - 8.0, 34.0), fld("link", "Private server or job ID link", 600));
-        if self.btn(id("psuse", 0), r(x + w - uw, y, uw, 34.0), ub) || (e.enter && !s.resolving) {
+        let busy = s.resolving || s.ps.is_some();
+        let e = if busy { Default::default() } else { self.field(PS_LINK, r(x, y, w - uw - 8.0, 34.0), fld("link", "Private server or job ID link", 600)) };
+        if !busy && (self.btn(id("psuse", 0), r(x + w - uw, y, uw, 34.0), ub) || e.enter) {
             let link = self.field_text(PS_LINK).trim().to_string();
             if link.is_empty() {
                 self.focus_on(PS_LINK, false);
@@ -527,7 +538,10 @@ impl App {
                 places::use_private_link(&link);
             }
         }
-        let q = r(x, y + 42.0, w, 36.0);
+        if !busy {
+            return self.card_end(1, top, y + 34.0);
+        }
+        let q = r(x, y, w, 34.0);
         let on = s.ps.is_some() && !s.resolving;
         let v = self.anim(id("psst", 0), on as u8 as f32, 220.0, Ease::Out);
         let rad = self.rad(9.0, Sh::Pill);
@@ -536,7 +550,7 @@ impl App {
         let st = t(13.5, W::Norm, t0.muted);
         if s.resolving {
             self.spinner(x + 18.0, q.cy(), 13.0, 2.0);
-            self.g.text("Resolving link…", r(tx + 6.0, q.y, w - 50.0, 36.0), st);
+            self.g.text("Resolving link…", r(tx + 6.0, q.y, w - 50.0, 34.0), st);
         } else if let Some(p) = &s.ps {
             self.g.dot(x + 15.5, q.cy(), 6.5, t0.green.a(0.14));
             self.g.dot(x + 15.5, q.cy(), 3.5, t0.green);
@@ -546,16 +560,64 @@ impl App {
             let name = if p.name.is_empty() { "Private server" } else { &p.name };
             let ns = t(13.5, W::Bold, t0.text);
             let nw = self.g.width(name, ns).min(w - 80.0 - mw);
-            self.g.text(name, r(tx + 3.0, q.y, nw + 1.0, 36.0), ns);
-            self.g.text(&meta, r(tx + 9.0 + nw, q.y, mw + 1.0, 36.0), ms);
-            if self.btn(id("psclear", 0), r(q.right() - 33.0, q.y + 4.0, 28.0, 28.0), btn("").icon("x").sm().k(K::Ghost).tip("Back to public servers")) {
+            self.g.text(name, r(tx + 3.0, q.y, nw + 1.0, 34.0), ns);
+            self.g.text(&meta, r(tx + 9.0 + nw, q.y, mw + 1.0, 34.0), ms);
+            if self.btn(id("psclear", 0), r(q.right() - 33.0, q.y + 3.0, 28.0, 28.0), btn("").icon("x").sm().k(K::Ghost).tip("Back to public servers")) {
                 places::clear_active();
             }
-        } else {
-            self.g.dot(x + 15.5, q.cy(), 3.5, t0.dim);
-            self.g.text("Public servers", r(tx + 3.0, q.y, w - 50.0, 36.0), st);
         }
-        self.card_end(1, top, y + 78.0)
+        self.card_end(1, top, y + 34.0)
+    }
+
+    fn tile(&mut self, k: u64, q: R, ic: &'static str, s: &str, c: C, off: bool, tip: &str) -> bool {
+        let t0 = self.th;
+        let p = self.press(k, q, if off { Cur::Arrow } else { Cur::Hand }, tip);
+        let hov = if off { 0.0 } else { p.hov };
+        let keep = self.g.alpha;
+        if off {
+            self.g.alpha *= 0.5;
+        }
+        let z = self.squash(k, q, p.down && !off, 0.97);
+        let rad = self.rad(9.0, Sh::Tile);
+        self.g.boxed(q, rad, t0.panel2.mix(t0.hover, hov), t0.line2.mix(t0.edge, hov));
+        self.g.icon(ic, r(q.cx() - 8.0, q.cy() - 17.0, 16.0, 16.0), c);
+        self.g.text(s, r(q.x + 2.0, q.cy() + 2.0, q.w - 4.0, 17.0), t(12.0, W::Btn, t0.text).center());
+        if z {
+            self.g.pop();
+        }
+        self.g.alpha = keep;
+        p.click && !off
+    }
+
+    fn client_btn(&mut self, q: R, icon: &'static str, label: &str) {
+        let d = &self.s.build;
+        let busy = format!("Downloading {}%", (d.progress.clamp(0.0, 1.0) * 100.0).round());
+        let s = if d.busy { busy.as_str() } else { label };
+        let k = id("clientpop", 0);
+        if self.btn(k, q, btn(s).icon(icon).sm().chev().tip("Pick which Roblox version your accounts launch with")) {
+            self.popup(PopKind::Client, q, k, 330.0, true);
+        }
+    }
+
+    fn card_more(&mut self, x: f32, top: f32, w: f32) -> f32 {
+        let hw = (w - 8.0) / 2.0;
+        if self.th.xmas {
+            let (rad, c) = (self.rad(9.0, Sh::Pill), self.th.card);
+            self.caps.push((r(x, top, w, 34.0), 0.0));
+            self.g.fill(r(x, top, hw, 34.0), rad, c);
+            self.g.fill(r(x + hw + 8.0, top, w - hw - 8.0, 34.0), rad, c);
+        }
+        let (a, k) = (r(x, top, hw, 34.0), id("addpop", 0));
+        if self.btn(k, a, btn("Add accounts").icon("userPlus").sm().chev()) {
+            let v = vec![
+                Item::new("login", "Browser login", |a| a.browser_login()).off(self.s.login),
+                Item::new("clipboard", "Paste cookies", |a| a.ask_paste()),
+                Item::new("file", "Load file", |a| a.dialogs.push(Dialog::Cookies)),
+            ];
+            self.menu(a, k, v, 220.0, false);
+        }
+        self.client_btn(r(x + hw + 8.0, top, w - hw - 8.0, 34.0), "download", "Roblox client");
+        top + 34.0
     }
 
     fn card_add(&mut self, x: f32, top: f32, w: f32) -> f32 {
@@ -563,29 +625,13 @@ impl App {
         let y = self.card(2, "userPlus", "Add Accounts", x, top, w);
         let pad = if self.p.compact { 12.0 } else { 15.0 };
         let (x, w) = (x + pad, w - 2.0 * pad);
-        let h = if self.p.compact { 56.0 } else { 70.0 };
-        let tw = (w - 16.0) / 3.0;
+        let h = 48.0;
+        let tw = (w - 12.0) / 3.0;
         let tiles: [(&'static str, &str, C); 3] = [("login", "Browser login", t0.green), ("clipboard", "Paste cookies", t0.amber), ("file", "Load file", t0.blue)];
         for (i, (ic, s, c)) in tiles.into_iter().enumerate() {
-            let q = r(self.g.px(x + i as f32 * (tw + 8.0)), y, tw, h);
-            let k = id("tile", i as i64);
+            let q = r(self.g.px(x + i as f32 * (tw + 6.0)), y, tw, h);
             let off = i == 0 && self.s.login;
-            let p = self.press(k, q, if off { Cur::Arrow } else { Cur::Hand }, "");
-            let hov = if off { 0.0 } else { p.hov };
-            let keep = self.g.alpha;
-            if off {
-                self.g.alpha *= 0.5;
-            }
-            let z = self.squash(k, q, p.down && !off, 0.97);
-            let rad = self.rad(11.0, Sh::Tile);
-            self.g.boxed(q, rad, t0.panel2.mix(t0.hover, hov), t0.line2.mix(t0.edge, hov));
-            self.g.icon(ic, r(q.cx() - 9.0, q.cy() - 21.0, 18.0, 18.0), c);
-            self.g.text(s, r(q.x + 4.0, q.cy() + 3.0, q.w - 8.0, 18.0), t(12.0, W::Btn, t0.text).center());
-            if z {
-                self.g.pop();
-            }
-            self.g.alpha = keep;
-            if p.click && !off {
+            if self.tile(id("tile", i as i64), q, ic, s, c, off, "") {
                 match i {
                     0 => self.browser_login(),
                     1 => self.ask_paste(),
@@ -597,12 +643,22 @@ impl App {
     }
 
     fn card_client(&mut self, x: f32, top: f32, w: f32) -> f32 {
+        let y = self.card(3, "download", "Roblox Client", x, top, w);
+        let pad = if self.p.compact { 12.0 } else { 15.0 };
+        let on = !self.s.build.active.is_empty();
+        let bw = 168f32;
+        self.client_btn(r(x + w - pad - bw, top + pad, bw, 28.0), "", if on { "Downloaded" } else { "Installed" });
+        self.card_end(3, top, y - if self.p.compact { 8.0 } else { 10.0 })
+    }
+
+    pub fn draw_client(&mut self, x: f32, top: f32, w: f32) -> f32 {
         let t0 = self.th;
         let s = self.s.clone();
         let d = &s.build;
-        let mut y = self.card(3, "download", "Roblox Client", x, top, w);
-        let pad = if self.p.compact { 12.0 } else { 15.0 };
-        let (x, w) = (x + pad, w - 2.0 * pad);
+        let pad = 0.0;
+        let (x, w) = (x + 5.0, w - 10.0);
+        let mut y = top + 38.0;
+        self.g.text("Roblox version", r(x + 4.0, top + 2.0, 160.0, 28.0), t(13.0, W::Name, t0.text));
         let short = |v: &str| v.trim_start_matches("version-").chars().take(12).collect::<String>();
         let live = if !d.loaded { "checking…".into() } else if d.live.is_empty() { "unknown".into() } else { short(&d.live) };
         let ms = t(11.5, W::Norm, t0.muted).fam(Fam::Mono);
@@ -713,7 +769,7 @@ impl App {
             }
             y += 64.0;
         }
-        self.card_end(3, top, y)
+        y + 6.0
     }
 
     pub fn progress(&mut self, k: u64, q: R, v: f32) {
@@ -754,6 +810,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::job_link;
+    #[test]
+    fn tags() {
+        use super::untag;
+        assert_eq!(untag("[TVR] The Vampires"), "The Vampires");
+        assert_eq!(untag("[TVR]"), "[TVR]");
+        assert_eq!(untag("Nightfall"), "Nightfall");
+    }
     #[test]
     fn job_links() {
         let g = "0a1b2c3d-1111-2222-3333-444455556666";

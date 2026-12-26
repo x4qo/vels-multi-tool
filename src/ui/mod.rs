@@ -5,6 +5,7 @@ pub mod home;
 pub mod icons;
 pub mod modals;
 pub mod settings;
+pub mod snow;
 pub mod table;
 pub mod theme;
 pub mod widgets;
@@ -115,6 +116,7 @@ pub enum PopKind {
     Menu(Rc<Vec<Item>>),
     Saved,
     SavedPs,
+    Client,
     Colour(bool),
 }
 
@@ -217,6 +219,13 @@ pub struct App {
     pub stamps: HashMap<u64, f64>,
     pub scrolls: HashMap<u64, Scroll>,
     pub heights: HashMap<u64, f32>,
+    pub fav_rows: usize,
+    pub snow: f64,
+    pub always: bool,
+    pub caps: Vec<(R, f32)>,
+    pub lids: Vec<R>,
+    pub snowed: f64,
+    pub veil: f32,
     pub modals: Vec<Open>,
     pub pop: Option<Pop>,
     pub toasts: Vec<Toast>,
@@ -324,6 +333,13 @@ impl App {
             stamps: HashMap::new(),
             scrolls: HashMap::new(),
             heights: HashMap::new(),
+            fav_rows: 3,
+            snow: 40.0,
+            always: std::env::var_os("VELS_SNOW").is_some(),
+            caps: vec![],
+            lids: vec![],
+            snowed: 0.0,
+            veil: 0.0,
             modals: Vec::new(),
             pop: None,
             toasts: Vec::new(),
@@ -816,12 +832,20 @@ impl App {
                 self.pass(true);
             }
         }
+        let part = part.filter(|_| !self.th.xmas || self.g.has_base());
+        if !self.th.xmas {
+            self.g.drop_base();
+        }
         if !self.g.begin(part) {
             return;
         }
         self.frames += 1;
         self.g.mute = false;
         self.pass(false);
+        if self.th.xmas {
+            self.g.base_save();
+            self.flakes();
+        }
         self.g.end();
     }
 
@@ -857,6 +881,8 @@ impl App {
             fade = Some(v.max(fade.unwrap_or(0.0)));
         }
         let bgc = self.th.bg;
+        self.veil = fade.unwrap_or(0.0);
+        self.lids.clear();
         match fade {
             None => {
                 self.g.drop_backdrop();
@@ -1019,6 +1045,7 @@ impl App {
             PopKind::Menu(items) => self.draw_menu(&items, v.x, y0, v.w),
             PopKind::Saved => self.draw_saved(v.x, y0, v.w),
             PopKind::SavedPs => self.draw_saved_ps(v.x, y0, v.w),
+            PopKind::Client => self.draw_client(v.x, y0, v.w),
             PopKind::Colour(accent) => self.draw_colour(accent, v.x, y0, v.w),
         };
         self.scroll_end(hk, end - y0, q.right() - 10.0);
@@ -1245,6 +1272,7 @@ impl App {
             let tw = self.g.para_w(&text, 347.0, st, 19.6).min(347.0).ceil() + 1.0;
             let th = self.g.para(&text, 0.0, 0.0, 0.0f32.max(347.0), T { c: NONE, ..st }, 19.6, 0);
             let q = r(w - 20.0 - tw - 53.0, y - th - 22.0, tw + 53.0, th + 22.0);
+            self.lids.push(q);
             let k = self.life(born, gone, 400.0, 220.0);
             self.g.alpha = k;
             let q = r(q.x, q.y + (1.0 - k) * 10.0, q.w, q.h);
@@ -1317,6 +1345,7 @@ impl App {
         let q = r(x, y, bw, bh);
         self.g.alpha = k;
         self.g.shadow(q, 8.0, 8.0, 22.0, -6.0, BLACK.a(if t0.light { 0.25 } else { 0.8 }));
+        self.lids.push(q);
         self.g.boxed(q, 8.0, if t0.light { t0.panel } else { t0.bg.mix(BLACK, 0.12) }, t0.line2);
         self.g.para(&s, q.x + 11.0, q.y + 7.0, 228.0, st, 16.3, 0);
         self.g.alpha = 1.0;

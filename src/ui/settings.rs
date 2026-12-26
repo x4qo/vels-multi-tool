@@ -261,6 +261,14 @@ impl App {
             }
             self.g.boxed(c, rad, t0.bg2, t0.line2.mix(t0.edge, p.hov).mix(t0.accent, on));
             self.g.boxed(r(c.x + 11.0, c.y + 9.0, 22.0, 22.0), 6.0, hex(sw), if t0.light { BLACK.a(0.18) } else { WHITE.a(0.1) });
+            if key == "christmas" {
+                self.g.clip(r(c.x + 12.0, c.y + 10.0, 20.0, 20.0));
+                self.g.oval(c.x + 17.0, c.y + 32.0, 13.0, 7.0, hex(0xe6efff));
+                for (x, y) in [(16.0, 14.0), (22.0, 18.0), (28.0, 13.5)] {
+                    self.g.dot(c.x + x, c.y + y, 1.1, WHITE);
+                }
+                self.g.unclip();
+            }
             self.g.text(name, r(c.x + 41.0, c.y, cw - 48.0, 40.0), t(12.0, W::Norm, t0.text));
             if p.click {
                 if own {
@@ -283,7 +291,7 @@ impl App {
             let on = if own { !preset } else { col == cur };
             let z = 12.0 * (1.0 + 0.08 * p.hov);
             if !own || on {
-                self.g.dot(c.cx(), c.cy(), z, hex(col));
+                self.g.dot(c.cx(), c.cy(), z, if i == 0 && t0.xmas { hex(0xffd27a) } else { hex(col) });
             } else {
                 self.g.icon("plus", c.mid(14.0, 14.0), t0.muted);
             }
