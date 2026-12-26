@@ -60,14 +60,18 @@ pub struct Prefs {
     pub motion: bool,
     pub anon: bool,
     pub confirm_kill: bool,
+    pub season: String,
+    pub before: String,
 }
+
+const SEASON: &str = "christmas-2026";
 
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             font: "Inter".into(),
             soft: true,
-            theme: "graphite".into(),
+            theme: "christmas".into(),
             accent: 0xeef0f4,
             custom: 0x141824,
             radius: Radius::Default,
@@ -76,6 +80,8 @@ impl Default for Prefs {
             motion: true,
             anon: false,
             confirm_kill: true,
+            season: String::new(),
+            before: String::new(),
         }
     }
 }
@@ -111,13 +117,15 @@ impl Prefs {
             motion: on("motion", true),
             anon: on("anon", false),
             confirm_kill: on("confirmKill", true),
+            season: get("season").unwrap_or_default().into(),
+            before: get("before").unwrap_or_default().into(),
         }
     }
 
     pub fn format(&self) -> String {
         let o = |v: bool| if v { "on" } else { "off" };
         format!(
-            "font={}\nsmooth={}\ntheme={}\naccent=#{:06x}\ncustom=#{:06x}\nradius={}\ndensity={}\nglow={}\nmotion={}\nanon={}\nconfirmKill={}\n",
+            "font={}\nsmooth={}\ntheme={}\naccent=#{:06x}\ncustom=#{:06x}\nradius={}\ndensity={}\nglow={}\nmotion={}\nanon={}\nconfirmKill={}\nseason={}\nbefore={}\n",
             self.font,
             if self.soft { "soft" } else { "sharp" },
             self.theme,
@@ -132,18 +140,33 @@ impl Prefs {
             o(self.glow),
             o(self.motion),
             o(self.anon),
-            o(self.confirm_kill)
+            o(self.confirm_kill),
+            self.season,
+            self.before
         )
     }
 
     pub fn load() -> Prefs {
         if let Some(t) = util::read_text("appearance.dat") {
-            return Prefs::parse(&t);
+            let mut p = Prefs::parse(&t);
+            if p.festive() {
+                p.save();
+            }
+            return p;
         }
-        let Some(t) = crate::engine::oldprefs::find() else { return Prefs::default() };
-        let p = Prefs::parse(&t);
+        let mut p = crate::engine::oldprefs::find().map(|t| Prefs::parse(&t)).unwrap_or_default();
+        p.festive();
         p.save();
         p
+    }
+
+    fn festive(&mut self) -> bool {
+        if self.season == SEASON {
+            return false;
+        }
+        self.season = SEASON.into();
+        self.before = std::mem::replace(&mut self.theme, "christmas".into());
+        true
     }
 
     pub fn save(&self) {
@@ -305,9 +328,20 @@ mod tests {
 
     #[test]
     fn appearance_survives_saving() {
-        let p = Prefs { font: "Sora".into(), soft: false, theme: "custom".into(), accent: 0x7cc4ff, custom: 0x204060, radius: Radius::Round, compact: true, glow: false, motion: false, anon: true, confirm_kill: false };
+        let p = Prefs { font: "Sora".into(), soft: false, theme: "custom".into(), accent: 0x7cc4ff, custom: 0x204060, radius: Radius::Round, compact: true, glow: false, motion: false, anon: true, confirm_kill: false, season: SEASON.into(), before: "slate".into() };
         assert_eq!(Prefs::parse(&p.format()).format(), p.format());
         assert_eq!(Prefs::parse("theme=nope\nfont=../x\naccent=zz").format(), Prefs::default().format());
+    }
+
+    #[test]
+    fn christmas_switches_once() {
+        let mut p = Prefs::parse("theme=obsidian\naccent=#7cc4ff");
+        assert!(p.festive());
+        assert_eq!((p.theme.as_str(), p.before.as_str(), p.accent), ("christmas", "obsidian", 0x7cc4ff));
+        p.theme = "latte".into();
+        let mut p = Prefs::parse(&p.format());
+        assert!(!p.festive());
+        assert_eq!(p.theme, "latte");
     }
 
     #[test]
