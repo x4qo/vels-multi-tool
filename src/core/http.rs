@@ -44,7 +44,7 @@ unsafe impl Sync for Session {}
 fn session() -> *mut c_void {
     static S: OnceLock<Session> = OnceLock::new();
     S.get_or_init(|| unsafe {
-        let h = WinHttpOpen(w!("VelsMultiTool/1.0"), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        let h = WinHttpOpen(w!("Velstrap/2.0"), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         if !h.is_null() {
             let _ = WinHttpSetTimeouts(h, 30000, 30000, 60000, 60000);
             let idle: u32 = 15000;
@@ -211,7 +211,7 @@ pub mod local {
 
     pub fn get(port: u16, path: &str) -> String {
         unsafe {
-            let s = Handle(WinHttpOpen(w!("VelsMultiTool/1.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+            let s = Handle(WinHttpOpen(w!("Velstrap/2.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
             let c = Handle(WinHttpConnect(s.0, w!("127.0.0.1"), port, 0));
             let p = wide(path);
             let r = Handle(WinHttpOpenRequest(c.0, w!("GET"), pcw(&p), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_OPEN_REQUEST_FLAGS(0)));
@@ -235,7 +235,7 @@ pub mod local {
     impl Socket {
         pub fn open(port: u16, path: &str) -> Option<Socket> {
             unsafe {
-                let s = Handle(WinHttpOpen(w!("VelsMultiTool/1.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+                let s = Handle(WinHttpOpen(w!("Velstrap/2.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
                 let c = Handle(WinHttpConnect(s.0, w!("127.0.0.1"), port, 0));
                 let p = wide(path);
                 let r = Handle(WinHttpOpenRequest(c.0, w!("GET"), pcw(&p), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_OPEN_REQUEST_FLAGS(0)));

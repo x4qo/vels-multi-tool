@@ -90,7 +90,7 @@ impl App {
             aw = self.btn_w(&arr);
             kw = self.btn_w(&kill);
             gw = self.btn_w(&go);
-            let brand = 24.0 + if c < 2 { 9.0 + self.g.width("Vels Multi Tool", bst) } else { 0.0 };
+            let brand = 24.0 + if c < 2 { 9.0 + self.g.width("Velstrap", bst) } else { 0.0 };
             let m = if c < 4 { multi_w } else { 54.0 };
             let st = if c < 1 { w1 + w2 + 12.0 } else { 0.0 };
             let acts = cw + aw + 22.0 + kw + gw + 18.0;
@@ -105,8 +105,8 @@ impl App {
         self.g.image(&brand, r(x, cy - 12.0, 24.0, 24.0), 0.0);
         x += 24.0;
         if c < 2 {
-            let bw = self.g.width("Vels Multi Tool", bst);
-            self.g.text("Vels Multi Tool", r(x + 9.0, 0.0, bw + 2.0, h), bst);
+            let bw = self.g.width("Velstrap", bst);
+            self.g.text("Velstrap", r(x + 9.0, 0.0, bw + 2.0, h), bst);
             x += 9.0 + bw;
         }
         x += 14.0;
@@ -251,10 +251,10 @@ impl App {
         type Card = fn(&mut App, f32, f32, f32) -> f32;
         let z = if self.p.compact { 64.0 } else { 72.0 };
         let grow = (self.heights.get(&id("hero", 9)).copied().unwrap_or(z) - z).max(0.0);
-        let (tall, low) = if self.p.compact { (586.0 + grow, 448.0 + grow) } else { (634.0 + grow, 489.0 + grow) };
+        let (tall, low) = if self.p.compact { (525.0 + grow, 448.0 + grow) } else { (565.0 + grow, 489.0 + grow) };
         let short = h < tall + 68.0;
         self.fav_rows = (((h - if short { low } else { tall }) / 34.0).floor() as usize).clamp(1, 8);
-        let cards: &[Card] = if short { &[App::card_target, App::card_private, App::card_more] } else { &[App::card_target, App::card_private, App::card_add, App::card_client] };
+        let cards: &[Card] = if short { &[App::card_target, App::card_private, App::card_more] } else { &[App::card_target, App::card_private, App::card_add] };
         for (i, f) in cards.iter().enumerate() {
             let e = self.enter(ENTER, i as f32 * 60.0, 550.0, 10.0);
             cy = f(self, x, cy, w) + gap;
@@ -390,21 +390,19 @@ impl App {
             launch::rejoin_last(&self.picked());
         }
         y += 40.0;
-        let tiles: [(&'static str, &str, &str); 4] = [
+        let tiles: [(&'static str, &str, &str); 3] = [
             ("server", "Servers", "Browse this place's public servers by players, ping and region"),
             ("users", "Friends", "See which friends are in a game and join them"),
             ("history", "History", "Servers you joined before — pick one to go back in"),
-            ("clock", "Playtime", "Time played per game and account"),
         ];
-        let tw = (w - 18.0) / 4.0;
+        let tw = (w - 12.0) / 3.0;
         for (i, (ic, l, tip)) in tiles.into_iter().enumerate() {
             let q = r(x + i as f32 * (tw + 6.0), y, tw, 48.0);
             if self.tile(id("look", i as i64), q, ic, l, t0.soft, false, tip) {
                 match i {
                     0 => self.ask_servers(),
                     1 => self.ask_friends(),
-                    2 => self.open(M::History),
-                    _ => self.open(M::Playtime(0)),
+                    _ => self.open(M::History),
                 }
             }
         }
@@ -589,25 +587,13 @@ impl App {
         p.click && !off
     }
 
-    fn client_btn(&mut self, q: R, icon: &'static str, label: &str) {
-        let d = &self.s.build;
-        let busy = format!("Downloading {}%", (d.progress.clamp(0.0, 1.0) * 100.0).round());
-        let s = if d.busy { busy.as_str() } else { label };
-        let k = id("clientpop", 0);
-        if self.btn(k, q, btn(s).icon(icon).sm().chev().tip("Pick which Roblox version your accounts launch with")) {
-            self.popup(PopKind::Client, q, k, 330.0, true);
-        }
-    }
-
     fn card_more(&mut self, x: f32, top: f32, w: f32) -> f32 {
-        let hw = (w - 8.0) / 2.0;
         if self.th.xmas {
             let (rad, c) = (self.rad(9.0, Sh::Pill), self.th.card);
             self.caps.push((r(x, top, w, 34.0), 0.0));
-            self.g.fill(r(x, top, hw, 34.0), rad, c);
-            self.g.fill(r(x + hw + 8.0, top, w - hw - 8.0, 34.0), rad, c);
+            self.g.fill(r(x, top, w, 34.0), rad, c);
         }
-        let (a, k) = (r(x, top, hw, 34.0), id("addpop", 0));
+        let (a, k) = (r(x, top, w, 34.0), id("addpop", 0));
         if self.btn(k, a, btn("Add accounts").icon("userPlus").sm().chev()) {
             let v = vec![
                 Item::new("login", "Browser login", |a| a.browser_login()).off(self.s.login),
@@ -616,7 +602,6 @@ impl App {
             ];
             self.menu(a, k, v, 220.0, false);
         }
-        self.client_btn(r(x + hw + 8.0, top, w - hw - 8.0, 34.0), "download", "Roblox client");
         top + 34.0
     }
 
@@ -642,28 +627,17 @@ impl App {
         self.card_end(2, top, y + h)
     }
 
-    fn card_client(&mut self, x: f32, top: f32, w: f32) -> f32 {
-        let y = self.card(3, "download", "Roblox Client", x, top, w);
-        let pad = if self.p.compact { 12.0 } else { 15.0 };
-        let on = !self.s.build.active.is_empty();
-        let bw = 168f32;
-        self.client_btn(r(x + w - pad - bw, top + pad, bw, 28.0), "", if on { "Downloaded" } else { "Installed" });
-        self.card_end(3, top, y - if self.p.compact { 8.0 } else { 10.0 })
-    }
-
     pub fn draw_client(&mut self, x: f32, top: f32, w: f32) -> f32 {
         let t0 = self.th;
         let s = self.s.clone();
         let d = &s.build;
-        let pad = 0.0;
-        let (x, w) = (x + 5.0, w - 10.0);
-        let mut y = top + 38.0;
-        self.g.text("Roblox version", r(x + 4.0, top + 2.0, 160.0, 28.0), t(13.0, W::Name, t0.text));
+        let mut y = top + 40.0;
+        self.label("Version to launch", x, top + 14.0);
         let short = |v: &str| v.trim_start_matches("version-").chars().take(12).collect::<String>();
         let live = if !d.loaded { "checking…".into() } else if d.live.is_empty() { "unknown".into() } else { short(&d.live) };
         let ms = t(11.5, W::Norm, t0.muted).fam(Fam::Mono);
         let vw = self.g.width(&live, ms) + 42.0;
-        let vq = r(x + w - vw, top + pad, vw, 28.0);
+        let vq = r(x + w - vw, top + 6.0, vw, 28.0);
         let mut tip = if d.loaded { format!("Live: {}", d.live) } else { "Checking WEAO…".into() };
         if d.loaded {
             if !d.live_date.is_empty() {
@@ -769,7 +743,7 @@ impl App {
             }
             y += 64.0;
         }
-        y + 6.0
+        y
     }
 
     pub fn progress(&mut self, k: u64, q: R, v: f32) {

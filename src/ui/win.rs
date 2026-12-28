@@ -16,12 +16,16 @@ use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 pub const MSG_ELEVATED: u32 = WM_APP + 1;
 pub const MSG_UPDATED: u32 = WM_APP + 2;
+const MSG_TRAY: u32 = WM_APP + 4;
+const MSG_SHOW: u32 = WM_APP + 5;
+const CLASS: windows::core::PCWSTR = w!("VelstrapClass");
+const T_TRAY: usize = 6;
 const T_TIP: usize = 1;
 const T_HAND: usize = 2;
 const T_RETIRE: usize = 3;
@@ -171,6 +175,85 @@ fn px(l: LPARAM) -> (i32, i32) {
     ((l.0 & 0xffff) as i16 as i32, ((l.0 >> 16) & 0xffff) as i16 as i32)
 }
 
+fn tray_icon(h: HWND, on: bool) -> bool {
+    let mut d = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, ..Default::default() };
+    unsafe {
+        if !on {
+            return Shell_NotifyIconW(NIM_DELETE, &d).as_bool();
+        }
+        d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        d.uCallbackMessage = MSG_TRAY;
+        d.hIcon = HICON(GetClassLongPtrW(h, GCLP_HICONSM) as *mut _);
+        for (a, b) in d.szTip.iter_mut().zip("Velstrap".encode_utf16()) {
+            *a = b;
+        }
+        Shell_NotifyIconW(NIM_ADD, &d).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &d).as_bool()
+    }
+}
+
+fn hide(h: HWND) -> bool {
+    if !tray_icon(h, true) {
+        return false;
+    }
+    unsafe {
+        let _ = ShowWindow(h, SW_HIDE);
+    }
+    true
+}
+
+fn show(h: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(h), T_TRAY);
+        let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+        let _ = SetForegroundWindow(h);
+    }
+    tray_icon(h, false);
+    with(|a| a.refresh());
+    redraw(h);
+}
+
+fn tray_menu(h: HWND) {
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, 1, w!("Open"));
+        let _ = AppendMenuW(m, MF_STRING, 2, w!("Quit"));
+        let _ = SetMenuDefaultItem(m, 1, 0);
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let _ = SetForegroundWindow(h);
+        let i = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, h, None);
+        let _ = DestroyMenu(m);
+        match i.0 {
+            1 => show(h),
+            2 => {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn taskbar_made() -> u32 {
+    static M: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
+    *M
+}
+
+fn running() -> Option<HWND> {
+    let me = util::self_exe();
+    let mut at = None;
+    unsafe {
+        while let Ok(h) = FindWindowExW(None, at, CLASS, None) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if proc::image(pid).is_some_and(|p| util::same_path(&p, &me)) {
+                return Some(h);
+            }
+            at = Some(h);
+        }
+    }
+    None
+}
+
 fn redraw(h: HWND) {
     unsafe {
         let _ = InvalidateRect(Some(h), None, false);
@@ -243,6 +326,25 @@ extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 let drag = with(|a| a.is_caption(p.x as f32 / k, p.y as f32 / k)).unwrap_or(false);
                 return LRESULT(if drag { HTCAPTION } else { HTCLIENT } as isize);
+            }
+            WM_SYSCOMMAND if wp.0 as u32 & 0xfff0 == SC_MINIMIZE && startup::TRAY.load(Ordering::Relaxed) && hide(h) => return LRESULT(0),
+            MSG_TRAY => {
+                match lp.0 as u32 {
+                    WM_LBUTTONUP => show(h),
+                    WM_RBUTTONUP => tray_menu(h),
+                    _ => {}
+                }
+                return LRESULT(0);
+            }
+            MSG_SHOW => {
+                show(h);
+                return LRESULT(0);
+            }
+            _ if m == taskbar_made() => {
+                if !IsWindowVisible(h).as_bool() && tray_icon(h, true) {
+                    let _ = KillTimer(Some(h), T_TRAY);
+                }
+                return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_GETMINMAXINFO => {
@@ -395,10 +497,21 @@ extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 T_HAND => {
                     let _ = KillTimer(Some(h), T_HAND);
-                    let _ = SetForegroundWindow(h);
+                    if IsWindowVisible(h).as_bool() {
+                        let _ = SetForegroundWindow(h);
+                    }
                     let old = with(|a| std::mem::take(&mut a.old_window)).unwrap_or(0);
                     if old != 0 && IsWindow(Some(HWND(old as *mut _))).as_bool() {
                         let _ = PostMessageW(Some(HWND(old as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+                T_TRAY => {
+                    static TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    if tray_icon(h, true) {
+                        let _ = KillTimer(Some(h), T_TRAY);
+                    } else if TRIES.fetch_add(1, Ordering::Relaxed) >= 30 {
+                        let _ = KillTimer(Some(h), T_TRAY);
+                        let _ = ShowWindow(h, SW_SHOWMINNOACTIVE);
                     }
                 }
                 T_RETIRE => {
@@ -438,13 +551,14 @@ extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let exe = wide(util::self_exe());
                 let res = ShellExecuteW(Some(h), w!("open"), pcw(&exe), pcw(&args), None, SW_SHOWNOACTIVATE);
                 if res.0 as isize <= 32 {
-                    MessageBoxW(Some(h), w!("The update is installed. Start Vels Multi Tool again to use it."), w!("Vels Multi Tool"), MB_OK | MB_ICONINFORMATION);
+                    MessageBoxW(Some(h), w!("The update is installed. Start Velstrap again to use it."), w!("Velstrap"), MB_OK | MB_ICONINFORMATION);
                     let _ = DestroyWindow(h);
                 } else {
                     SetTimer(Some(h), T_RETIRE, 20000, None);
                 }
             }
             WM_DESTROY => {
+                tray_icon(h, false);
                 PostQuitMessage(0);
                 return LRESULT(0);
             }
@@ -474,8 +588,16 @@ pub fn run() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let old = args.iter().find_map(|a| a.strip_prefix("--handoff=")).and_then(|v| v.parse::<isize>().ok()).unwrap_or(0);
         let multi = args.iter().any(|a| a == "--multi");
+        let boot = args.iter().any(|a| a == startup::ARG);
         if old != 0 {
             util::sleep_ms(500);
+        } else if let Some(h) = running() {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            if boot || PostMessageW(Some(h), MSG_SHOW, WPARAM(0), LPARAM(0)).is_ok() {
+                return;
+            }
         }
         init();
         let inst: HINSTANCE = GetModuleHandleW(None).map(Into::into).unwrap_or_default();
@@ -487,7 +609,7 @@ pub fn run() {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
             hInstance: inst,
-            lpszClassName: w!("VelsMultiToolClass"),
+            lpszClassName: CLASS,
             hIcon: icon,
             hIconSm: small,
             hbrBackground: CreateSolidBrush(COLORREF(0x0e0c0b)),
@@ -501,8 +623,8 @@ pub fn run() {
         let (cw, ch) = (((1280.0 * k) as i32).min(ww - 40), ((820.0 * k) as i32).min(wh - 40));
         let Ok(h) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            w!("VelsMultiToolClass"),
-            w!("Vels Multi Tool"),
+            CLASS,
+            w!("Velstrap"),
             WS_OVERLAPPEDWINDOW,
             wa.left + (ww - cw) / 2,
             wa.top + (wh - ch) / 2,
@@ -517,11 +639,14 @@ pub fn run() {
         };
         let nc = WTA_OPTIONS { dwFlags: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON, dwMask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON };
         let _ = SetWindowThemeAttribute(h, WTA_NONCLIENT, &nc as *const _ as *const _, size_of::<WTA_OPTIONS>() as u32);
+        for m in [MSG_SHOW, taskbar_made()] {
+            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        }
         let app = match App::new(h, old) {
             Ok(a) => a,
             Err(e) => {
                 let s = wide(format!("The window could not be drawn on this PC.\n\n{e}"));
-                MessageBoxW(None, pcw(&s), w!("Vels Multi Tool"), MB_OK | MB_ICONERROR);
+                MessageBoxW(None, pcw(&s), w!("Velstrap"), MB_OK | MB_ICONERROR);
                 shutdown();
                 return;
             }
@@ -534,14 +659,24 @@ pub fn run() {
         let prev = HWND(old as *mut _);
         let mut wp = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         if old != 0 && IsWindow(Some(prev)).as_bool() && GetWindowPlacement(prev, &mut wp).is_ok() {
-            wp.showCmd = if wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 { SW_SHOWMAXIMIZED.0 } else { SW_SHOWNOACTIVATE.0 } as u32;
+            let hidden = !IsWindowVisible(prev).as_bool();
+            wp.showCmd = if hidden { SW_HIDE.0 } else if wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 { SW_SHOWMAXIMIZED.0 } else { SW_SHOWNOACTIVATE.0 } as u32;
             let _ = SetWindowPlacement(h, &wp);
+            if hidden && !tray_icon(h, true) {
+                SetTimer(Some(h), T_TRAY, 2000, None);
+            }
             let _ = SetWindowPos(h, Some(prev), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             SetTimer(Some(h), T_HAND, 350, None);
         } else {
             with(|a| a.old_window = 0);
             let quiet = std::env::var_os("VELS_QUIET").is_some();
-            let _ = ShowWindow(h, if quiet { SW_SHOWNOACTIVATE } else { SW_SHOWDEFAULT });
+            if boot && startup::TRAY.load(Ordering::Relaxed) {
+                if !tray_icon(h, true) {
+                    SetTimer(Some(h), T_TRAY, 2000, None);
+                }
+            } else {
+                let _ = ShowWindow(h, if boot { SW_SHOWMINNOACTIVE } else if quiet { SW_SHOWNOACTIVATE } else { SW_SHOWDEFAULT });
+            }
         }
         let _ = UpdateWindow(h);
         if multi {
@@ -567,7 +702,7 @@ pub fn run() {
             let step = with(|a| if a.moving { 10 } else if a.slow { 32 } else if a.snowing() { 33 } else { 0 }).unwrap_or(0);
             if step == 0 || IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
                 let left = with(|a| a.wake - a.time()).unwrap_or(f64::MAX);
-                if left > 1e6 || IsIconic(h).as_bool() {
+                if left > 1e6 || IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
                     let _ = WaitMessage();
                 } else if left > 0.0 {
                     MsgWaitForMultipleObjects(None, false, (left * 1000.0) as u32 + 1, QS_ALLINPUT);

@@ -147,8 +147,11 @@ impl App {
         }
     }
 
-    fn copy_from(&mut self, a: i64, what: u8) {
+    pub fn copy_from(&mut self, a: i64, what: u8) {
         let Some(x) = accounts::get(a) else { return };
+        if what >= 2 && x.password.is_empty() {
+            return self.ask_password(a, what);
+        }
         let (v, n) = match what {
             0 => (x.cookie, "Cookie"),
             1 => (x.username, "Username"),
@@ -192,8 +195,8 @@ impl App {
             Item::sep(),
             Item::new("cookie", "Copy cookie", move |x| x.copy_from(a, 0)),
             Item::new("user", "Copy username", move |x| x.copy_from(a, 1)),
-            Item::new("key", "Copy password", move |x| x.copy_from(a, 2)).off(!x.pw),
-            Item::new("key", "Copy user:pass", move |x| x.copy_from(a, 3)).off(!x.pw),
+            Item::new("key", "Copy password", move |x| x.copy_from(a, 2)),
+            Item::new("key", "Copy user:pass", move |x| x.copy_from(a, 3)),
             Item::sep(),
             Item::new("folder", if bulk { n("Set group") } else if x.group.is_empty() { "Add to group".into() } else { format!("Group: {}", x.group) }, go(|a, i| a.ask_group(i))),
             Item::new("gauge", n("FPS limit"), go(|a, i| a.ask_fps(i))).meta(if bulk { String::new() } else if x.fps > 0 { format!("{} FPS", x.fps) } else { "Default".into() }),

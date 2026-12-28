@@ -12,11 +12,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Vel"
-      VALUE "FileDescription", "Vels Multi Tool"
+      VALUE "FileDescription", "Velstrap"
       VALUE "FileVersion", "2.0.0"
-      VALUE "InternalName", "VelsMultiTool"
-      VALUE "OriginalFilename", "VelsMultiTool.exe"
-      VALUE "ProductName", "Vels Multi Tool"
+      VALUE "InternalName", "Velstrap"
+      VALUE "OriginalFilename", "Velstrap.exe"
+      VALUE "ProductName", "Velstrap"
       VALUE "ProductVersion", "2.0.0"
     END
   END

@@ -1,5 +1,5 @@
 use super::util::*;
-use super::{accounts, builds, discord, extras, places, playtime, proc, roblox};
+use super::{accounts, builds, client, discord, extras, places, playtime, proc, roblox};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicU32, Ordering::*};
@@ -37,7 +37,7 @@ fn mono() -> i64 {
     T.elapsed().as_millis() as i64 + 1
 }
 
-fn roblox_local() -> Option<PathBuf> {
+pub fn roblox_local() -> Option<PathBuf> {
     env_path("LOCALAPPDATA").map(|p| p.join("Roblox"))
 }
 
@@ -224,6 +224,14 @@ pub fn stop_watching() {
 }
 
 pub fn kill_all() {
+    if dry() {
+        log("[v] (test) Kill All");
+        return;
+    }
+    close_all();
+}
+
+pub fn close_all() {
     let _work = WORK.lock().unwrap();
     QUIET_UNTIL.store(mono() + 4000, Relaxed);
     let pids = proc::roblox_pids();
@@ -402,8 +410,9 @@ pub fn launcher_url(t: &Target, tracker: &str) -> String {
 
 pub fn launch_uri(ticket: &str, time: i64, url: Option<&str>, tracker: &str) -> String {
     let mode = if url.is_some() { "play" } else { "app" };
+    let l = client::locale();
     let place = url.map(|u| format!("+placelauncherurl:{}", url_encode(u))).unwrap_or_default();
-    format!("roblox-player:1+launchmode:{mode}+gameinfo:{ticket}+launchtime:{time}{place}+browsertrackerid:{tracker}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp")
+    format!("roblox-player:1+launchmode:{mode}+gameinfo:{ticket}+launchtime:{time}{place}+browsertrackerid:{tracker}+robloxLocale:{l}+gameLocale:{l}+channel:{}+LaunchExp:InApp", client::uri_channel())
 }
 
 fn new_tracker() -> String {
@@ -416,7 +425,7 @@ fn direct(ticket: &str, url: Option<&str>) -> bool {
         return false;
     };
     let tail = url.map(|u| format!(" -j \"{u}\"")).unwrap_or_default();
-    match proc::spawn(&format!("\"{}\" --app -t {ticket}{tail}", exe.display()), exe.parent(), false) {
+    match proc::spawn(&format!("\"{}\" --app -t {ticket}{tail}{}", exe.display(), client::direct_args()), exe.parent(), false) {
         Ok(_) => true,
         Err(e) => {
             log(format!("[!] Direct Roblox launch failed: {e}"));
@@ -443,8 +452,12 @@ fn launch_one(user: i64, t: &Target) {
         log(format!("[v] (test) {} -> {t:?}", a.username));
         return;
     }
+    if client::swapping() {
+        return;
+    }
     scrub_cookie_file("before launch", false);
     extras::apply_fps(user);
+    client::before_launch(user, &a.cookie);
     let Some(ticket) = roblox::auth_ticket(&a.cookie) else {
         log("[!] Failed to get an auth ticket - the saved cookie may have expired. Re-add the account.");
         scrub_cookie_file("after failed launch", false);
@@ -548,6 +561,9 @@ pub fn open_client(ids: &[i64]) {
         return;
     }
     bg(move || {
+        if client::swapping() {
+            return;
+        }
         if ids.is_empty() {
             let ok = player_exe().is_some_and(|e| proc::spawn(&format!("\"{}\" --app", e.display()), e.parent(), false).is_ok());
             if ok || open_uri("roblox-player:1+launchmode:app") {
@@ -563,6 +579,7 @@ pub fn open_client(ids: &[i64]) {
             let Some(a) = accounts::get(*id) else { continue };
             scrub_cookie_file("before client launch", false);
             extras::apply_fps(*id);
+            client::before_launch(*id, &a.cookie);
             let Some(ticket) = roblox::auth_ticket(&a.cookie) else {
                 log(format!("[!] Could not sign {} in - the saved cookie may have expired. Re-add the account.", a.username));
                 continue;

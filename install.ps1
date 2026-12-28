@@ -3,9 +3,10 @@ $ErrorActionPreference = 'Stop'
 $repo    = 'x4qo/vels-multi-tool'
 $branch  = 'main'
 $base    = "https://raw.githubusercontent.com/$repo/$branch"
-$dest    = Join-Path (Join-Path $HOME 'Downloads') 'VelsMultiTool'
+$before  = Join-Path (Join-Path $HOME 'Downloads') 'VelsMultiTool'
+$dest    = if (Test-Path (Join-Path $before 'accounts.dat')) { $before } else { Join-Path (Join-Path $HOME 'Downloads') 'Velstrap' }
 $files   = @(
-    'VelsMultiTool.exe'
+    'Velstrap.exe'
 )
 
 function Test-ChromeInstalled {
@@ -36,7 +37,7 @@ if (-not (Test-ChromeInstalled)) {
     Write-Host 'Google Chrome found.' -ForegroundColor DarkGray
 }
 
-Write-Host 'Installing Vels Multi Tool...' -ForegroundColor Cyan
+Write-Host 'Installing Velstrap...' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
 foreach ($f in $files) {
@@ -47,7 +48,7 @@ foreach ($f in $files) {
     Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
 }
 
-$exe = Join-Path $dest 'VelsMultiTool.exe'
+$exe = Join-Path $dest 'Velstrap.exe'
 Write-Host "Installed to $dest" -ForegroundColor Green
 Write-Host 'Launching...' -ForegroundColor Cyan
 Start-Process -FilePath $exe -WorkingDirectory $dest

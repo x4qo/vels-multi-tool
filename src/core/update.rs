@@ -23,11 +23,14 @@ pub struct State {
     pub progress: f32,
     pub prompt: bool,
     sha: String,
+    file: &'static str,
 }
 
-pub static STATE: Mutex<State> = Mutex::new(State { stage: Stage::Idle, text: String::new(), progress: 0.0, prompt: false, sha: String::new() });
+pub static STATE: Mutex<State> = Mutex::new(State { stage: Stage::Idle, text: String::new(), progress: 0.0, prompt: false, sha: String::new(), file: EXE });
 pub static NOTIFY: AtomicBool = AtomicBool::new(true);
 pub static AUTO: AtomicBool = AtomicBool::new(false);
+const EXE: &str = "Velstrap.exe";
+const OLD_EXE: &str = "VelsMultiTool.exe";
 static MARK: &[u8] = b"VelsMultiTool native build";
 const ACCEPT: [(&str, &str); 1] = [("Accept", "application/vnd.github+json")];
 
@@ -84,6 +87,14 @@ pub fn iso_time(s: &str) -> Option<i64> {
     Some(days * 86400 + h * 3600 + mi * 60 + se)
 }
 
+fn published_exe(v: &serde_json::Value) -> Option<(&'static str, String)> {
+    let list = v.as_array()?;
+    [EXE, OLD_EXE].into_iter().find_map(|n| {
+        let sha = list.iter().find(|f| f["name"] == n)?["sha"].as_str().filter(|s| s.len() == 40)?;
+        Some((n, sha.to_string()))
+    })
+}
+
 pub fn check() {
     {
         let mut s = STATE.lock().unwrap();
@@ -102,17 +113,20 @@ pub fn check() {
         };
         return put(Stage::Error, why, 0.0);
     };
-    let Some(remote) = v.as_array().and_then(|a| a.iter().find(|f| f["name"] == "VelsMultiTool.exe")).and_then(|f| f["sha"].as_str()).filter(|s| s.len() == 40).map(String::from) else {
-        return put(Stage::Error, "GitHub did not list a prebuilt VelsMultiTool.exe.", 0.0);
+    let Some((file, remote)) = published_exe(&v) else {
+        return put(Stage::Error, "GitHub did not list a prebuilt Velstrap.exe.", 0.0);
     };
     let Ok(me) = std::fs::read(self_exe()) else { return put(Stage::Error, "Could not read this exe to compare it.", 0.0) };
     let mine = blob_sha(&me);
     drop(me);
-    STATE.lock().unwrap().sha = remote.clone();
+    {
+        let mut s = STATE.lock().unwrap();
+        (s.sha, s.file) = (remote.clone(), file);
+    }
     if remote == mine {
         return put(Stage::Current, format!("You're on the latest build ({}).", &mine[..7]), 0.0);
     }
-    let published = http::request("GET", "api.github.com", "/repos/x4qo/vels-multi-tool/commits?path=VelsMultiTool.exe&per_page=1", "", &ACCEPT, "")
+    let published = http::request("GET", "api.github.com", &format!("/repos/x4qo/vels-multi-tool/commits?path={file}&per_page=1"), "", &ACCEPT, "")
         .json()
         .and_then(|v| v[0]["commit"]["committer"]["date"].as_str().and_then(iso_time))
         .unwrap_or(0);
@@ -125,18 +139,18 @@ pub fn check() {
 }
 
 pub fn install() -> bool {
-    let want = {
+    let (want, file) = {
         let mut s = STATE.lock().unwrap();
         if s.stage != Stage::Available || s.sha.is_empty() {
             return false;
         }
         (s.stage, s.text, s.progress, s.prompt) = (Stage::Downloading, String::new(), 0.0, false);
-        s.sha.clone()
+        (s.sha.clone(), s.file)
     };
     touch();
     let me = self_exe();
     let (fresh, old) = (with_suffix(&me, ".update"), with_suffix(&me, ".old"));
-    let got = http::download_file("https://raw.githubusercontent.com/x4qo/vels-multi-tool/main/VelsMultiTool.exe", &fresh, |p| {
+    let got = http::download_file(&format!("https://raw.githubusercontent.com/x4qo/vels-multi-tool/main/{file}"), &fresh, |p| {
         let mut s = STATE.lock().unwrap();
         let step = (s.progress * 100.0) as i32 != (p * 100.0) as i32;
         s.progress = p;
@@ -200,6 +214,21 @@ mod tests {
         assert_eq!(iso_time("2026-12-25T01:02:03Z"), Some(1798160523));
         assert_eq!(iso_time("1970-01-01T00:00:00Z"), Some(0));
         assert!(iso_time("nope").is_none());
+    }
+
+    #[test]
+    fn prefers_the_new_name() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let old = serde_json::json!([{ "name": OLD_EXE, "sha": a }]);
+        let both = serde_json::json!([{ "name": OLD_EXE, "sha": a }, { "name": EXE, "sha": b }]);
+        assert_eq!(published_exe(&old), Some((OLD_EXE, a)));
+        assert_eq!(published_exe(&both), Some((EXE, b)));
+        assert_eq!(published_exe(&serde_json::json!([])), None);
+    }
+
+    #[test]
+    fn old_copies_accept_this_build() {
+        assert_eq!(MARK, b"VelsMultiTool native build");
     }
 
     #[test]

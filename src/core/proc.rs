@@ -127,6 +127,16 @@ pub fn command_line(pid: u32) -> String {
     }
 }
 
+pub fn image(pid: u32) -> Option<std::path::PathBuf> {
+    unsafe {
+        let h = Owned(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+        let mut b = [0u16; 1024];
+        let mut n = b.len() as u32;
+        QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, windows::core::PWSTR(b.as_mut_ptr()), &mut n).ok()?;
+        Some(super::util::from_wide(&b).into())
+    }
+}
+
 pub fn started_at(pid: u32) -> i64 {
     static CACHE: Mutex<Option<HashMap<u32, i64>>> = Mutex::new(None);
     let mut c = CACHE.lock().unwrap();

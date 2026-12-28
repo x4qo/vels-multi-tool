@@ -1,11 +1,11 @@
 [package]
-name = "vels-multi-tool"
+name = "velstrap"
 version = "2.0.0"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "VelsMultiTool"
+name = "Velstrap"
 path = "src/main.rs"
 
 [dependencies]

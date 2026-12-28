@@ -1,4 +1,5 @@
 use super::arrange;
+use super::proc;
 use super::util::*;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -14,23 +15,23 @@ pub static NEXT: AtomicI64 = AtomicI64::new(0);
 pub static LAST: AtomicI64 = AtomicI64::new(0);
 pub static CLICKED: AtomicUsize = AtomicUsize::new(0);
 pub static TOTAL: AtomicUsize = AtomicUsize::new(0);
-pub static CLOSE_MIN: AtomicBool = AtomicBool::new(false);
+pub static CLOSE_TRAY: AtomicBool = AtomicBool::new(false);
 static RUNNING: Mutex<bool> = Mutex::new(false);
 static PASS: Mutex<u32> = Mutex::new(0);
 const PERIOD: i64 = 18 * 60;
 
 pub fn load() {
     let on = |f: &str| read_text(f).is_some_and(|t| t.trim() == "1");
-    CLOSE_MIN.store(on("autoclose.dat"), Relaxed);
+    CLOSE_TRAY.store(on("closetray.dat"), Relaxed);
     if on("antiafk.dat") {
         ON.store(true, Relaxed);
         begin();
     }
 }
 
-pub fn set_close_min(on: bool) {
-    CLOSE_MIN.store(on, Relaxed);
-    save("autoclose.dat", if on { "1" } else { "0" });
+pub fn set_close_tray(on: bool) {
+    CLOSE_TRAY.store(on, Relaxed);
+    save("closetray.dat", if on { "1" } else { "0" });
     touch();
 }
 
@@ -198,31 +199,47 @@ fn pass(manual: bool) {
 
 #[derive(Default)]
 pub struct AutoClose {
-    ticks: HashMap<isize, u32>,
+    tray: HashMap<u32, u32>,
 }
 
 impl AutoClose {
     pub fn tick(&mut self) {
-        if !CLOSE_MIN.load(Relaxed) {
-            self.ticks.clear();
+        if !CLOSE_TRAY.load(Relaxed) {
+            self.tray.clear();
             return;
         }
+        let pids: Vec<u32> = proc::roblox().into_iter().map(|p| p.0).collect();
+        let shown = arrange::with_window(&pids);
         let mut next = HashMap::new();
-        for h in arrange::handles() {
-            if !unsafe { IsIconic(h) }.as_bool() {
+        for p in pids {
+            if !in_background(shown.contains(&p), &proc::command_line(p)) {
                 continue;
             }
-            let k = h.0 as isize;
-            let n = self.ticks.get(&k).copied().unwrap_or(0) + 1;
-            if n >= 3 {
-                unsafe {
-                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
-                log("[v] Auto-closed a Roblox client that was left minimised.");
-            } else {
-                next.insert(k, n);
+            let n = self.tray.get(&p).copied().unwrap_or(0) + 1;
+            if n < 4 {
+                next.insert(p, n);
+            } else if proc::kill(&[p]) > 0 {
+                log("[v] Closed Roblox, it was only running in the tray.");
             }
         }
-        self.ticks = next;
+        self.tray = next;
+    }
+}
+
+fn in_background(has_window: bool, line: &str) -> bool {
+    !has_window && line.split_whitespace().any(|a| a == "--launch-to-tray")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_tray_copy_is_closed() {
+        let tray = "\"C:\\Roblox\\RobloxPlayerBeta.exe\" --launch-to-tray";
+        assert!(in_background(false, tray));
+        assert!(!in_background(true, tray));
+        assert!(!in_background(false, "\"C:\\Roblox\\RobloxPlayerBeta.exe\" roblox-player:1+launchmode:play"));
+        assert!(!in_background(false, ""));
     }
 }

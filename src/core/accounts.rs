@@ -31,7 +31,7 @@ fn protect(plain: &[u8]) -> Option<Vec<u8>> {
     unsafe {
         let input = CRYPT_INTEGER_BLOB { cbData: plain.len() as u32, pbData: plain.as_ptr() as *mut u8 };
         let mut out = CRYPT_INTEGER_BLOB::default();
-        CryptProtectData(&input, w!("VelsMultiTool accounts"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
+        CryptProtectData(&input, w!("Velstrap accounts"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
         let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
         LocalFree(Some(HLOCAL(out.pbData as *mut _)));
         Some(v)
@@ -213,6 +213,10 @@ pub fn index_of(id: i64) -> Option<usize> {
 
 pub fn get(id: i64) -> Option<Account> {
     LIST.lock().unwrap().iter().find(|a| a.id == id).cloned()
+}
+
+pub fn cookies() -> Vec<String> {
+    LIST.lock().unwrap().iter().map(|a| a.cookie.clone()).collect()
 }
 
 pub fn first_cookie() -> String {

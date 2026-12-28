@@ -3,16 +3,23 @@ use super::modals::M;
 use super::theme::{ACCENTS, FONTS, Radius, THEMES, font_names, parse_hex};
 use super::widgets::*;
 use super::*;
+use crate::engine::client::{self, Channel};
 use std::sync::atomic::Ordering::Relaxed;
 
-const TABS: [(&str, &str, &str); 6] = [
-    ("palette", "Appearance", "Pick a theme, or your own background colour"),
-    ("type", "Roblox client", "Several clients at once, and how the game looks and sounds"),
+const TABS: [(&str, &str, &str); 9] = [
+    ("settings", "General", "How Velstrap starts and updates"),
+    ("palette", "Appearance", "Theme, text and spacing of this tool"),
+    ("chat", "Discord", "What your Discord profile shows while you play"),
+    ("lock", "Privacy", "Hide your accounts, clear logins, change your MAC address"),
+    ("gamepad", "Game", "Language, version and performance"),
+    ("type", "Game mods", "Change the in-game font, cursors and death sound"),
+    ("monitor", "Instances", "Run several games at once, and choose when they close"),
     ("layout", "Window layout", "Tile every Roblox window across a display"),
-    ("mouse", "Anti-AFK", "Stop Roblox kicking idle clients after 20 minutes"),
-    ("chat", "Discord & updates", "Rich Presence and how the tool updates"),
-    ("wifi", "Network & cookies", "MAC address and leftover Roblox logins"),
+    ("mouse", "Anti-AFK", "Stop Roblox kicking idle games after 20 minutes"),
 ];
+const GROUPS: [(usize, &str); 2] = [(0, "Velstrap"), (4, "Roblox")];
+const PRIVACY_TAB: usize = 3;
+pub const AFK_TAB: usize = 8;
 const PANE: u64 = id("spane", 0);
 const TAB_IN: u64 = id("tabin", 0);
 const SV: u64 = id("csv", 0);
@@ -175,23 +182,22 @@ impl App {
 
     pub fn settings(&mut self, w: f32, h: f32) -> bool {
         let t0 = self.th;
-        let q = self.sheet(680.0, 500f32.min(h - 40.0), w, h);
+        let q = self.sheet(680.0, 540f32.min(h - 40.0), w, h);
         let hair = self.g.hair();
         let rad = self.rad(16.0, Sh::Card);
         self.g.clip(r(q.x + hair, q.y + hair, 172.0, q.h - 2.0 * hair));
         self.g.fill(r(q.x + hair, q.y + hair, 172.0 + 40.0, q.h - 2.0 * hair), rad - 1.0, t0.bg2);
         self.g.unclip();
         self.g.fill(r(q.x + 172.0, q.y + hair, hair, q.h - 2.0 * hair), 0.0, t0.line);
-        self.g.text("SETTINGS", r(q.x + 19.0, q.y + 17.0, 120.0, 15.0), t(10.5, W::Norm, t0.dim).track(0.09));
-        let ny = q.y + 45.0;
-        let iy = self.anim(id("snavy", 0), self.tab as f32 * 34.0, 450.0, Ease::Spring);
-        self.g.fill(r(q.x + 9.0, ny + iy, 156.0, 32.0), self.rad(8.0, Sh::Small), t0.hover);
-        if self.p.glow {
-            self.g.shadow(r(q.x + 1.0, ny + iy + 8.0, 3.0, 16.0), 1.5, 0.0, 14.0, 0.0, t0.glow.a(0.2));
+        let ny = q.y + 12.0;
+        let row = |i: usize| ny + GROUPS.iter().filter(|g| g.0 <= i).count() as f32 * 28.0 + i as f32 * 34.0 + if i >= GROUPS[1].0 { 8.0 } else { 0.0 };
+        for (i, name) in GROUPS {
+            self.label(name, q.x + 19.0, row(i) - 21.0);
         }
-        self.g.fill(r(q.x + 1.0, ny + iy + 8.0, 3.0, 16.0), 1.5, t0.accent);
+        let iy = self.anim(id("snavy", 0), row(self.tab) - ny, 450.0, Ease::Spring);
+        self.g.fill(r(q.x + 9.0, ny + iy, 156.0, 32.0), self.rad(8.0, Sh::Small), t0.hover);
         for (i, (ic, name, _)) in TABS.into_iter().enumerate() {
-            let c = r(q.x + 9.0, ny + i as f32 * 34.0, 156.0, 32.0);
+            let c = r(q.x + 9.0, row(i), 156.0, 32.0);
             let k = id("snav", i as i64);
             let p = self.press(k, c, Cur::Hand, "");
             let on = self.anim(k ^ 0x33, (i == self.tab) as u8 as f32, 250.0, Ease::Out);
@@ -204,7 +210,7 @@ impl App {
                 self.tab = i;
                 self.scroll_to(PANE, 0.0);
                 self.replay(TAB_IN);
-                if i == 5 {
+                if i == PRIVACY_TAB {
                     bg(network::refresh);
                 }
             }
@@ -229,12 +235,15 @@ impl App {
         }
         let y1 = y0 + 10.0;
         let end = match self.tab {
-            0 => self.tab_look(x, y1, pw),
-            1 => self.tab_roblox(x, y1, pw),
-            2 => self.tab_windows(x, y1, pw),
-            3 => self.tab_afk(x, y1, pw),
-            4 => self.tab_general(x, y1, pw),
-            _ => self.tab_network(x, y1, pw),
+            0 => self.tab_general(x, y1, pw),
+            1 => self.tab_look(x, y1, pw),
+            2 => self.tab_discord(x, y1, pw),
+            PRIVACY_TAB => self.tab_privacy(x, y1, pw),
+            4 => self.tab_game(x, y1, pw),
+            5 => self.tab_mods(x, y1, pw),
+            6 => self.tab_clients(x, y1, pw),
+            7 => self.tab_windows(x, y1, pw),
+            _ => self.tab_afk(x, y1, pw),
         };
         if e < 1.0 {
             self.g.pop();
@@ -315,7 +324,7 @@ impl App {
             self.font_menu(fq, fk);
         }
         let i = self.p.soft as usize;
-        if let Some(i) = self.segs("Text smoothing", "Sharp is Windows ClearType. Soft is thinner and smoother, like font previews.", &["Sharp", "Soft"], i, x, &mut y, w) {
+        if let Some(i) = self.segs("Text smoothing", "Soft is thinner and smoother", &["Sharp", "Soft"], i, x, &mut y, w) {
             self.look(|p| p.soft = i == 1);
         }
         y = self.slabel("Shape and spacing", x, y, false);
@@ -337,14 +346,6 @@ impl App {
         }
         if self.flip("Reduce motion", "Turn off the animations when things open, close and change", !p.motion, x, &mut y, w) {
             self.look(|p| p.motion = !p.motion);
-        }
-        y = self.slabel("Privacy and safety", x, y, false);
-        if self.flip("Anonymous mode", "Hide account names, IDs and avatars, for screenshots and streams", p.anon, x, &mut y, w) {
-            self.look(|p| p.anon = !p.anon);
-            self.replay(SWAP);
-        }
-        if self.flip("Confirm Kill All", "Ask before closing every Roblox client", p.confirm_kill, x, &mut y, w) {
-            self.look(|p| p.confirm_kill = !p.confirm_kill);
         }
         y
     }
@@ -386,25 +387,98 @@ impl App {
         self.btn(k, r(right - bw, y, bw, 28.0), b)
     }
 
-    fn tab_roblox(&mut self, x: f32, y: f32, w: f32) -> f32 {
-        let mut y = self.slabel("Multi Instance", x, y, true);
-        let always = launch::ALWAYS.load(Relaxed);
-        if self.flip("Always on", "Turn Multi Instance on by itself every time the tool opens", always, x, &mut y, w) {
-            launch::set_always(!always);
+    fn client_rows(&mut self, x: f32, y: f32, w: f32) -> f32 {
+        const PICK: f32 = 190.0;
+        let t0 = self.th;
+        let mut y = self.slabel("Installed Roblox", x, y, true);
+        let p = client::PREFS.lock().unwrap().clone();
+        let y0 = y;
+        y = self.srow("Language", "For every account you launch", x, y, w, PICK);
+        let (k, q) = (id("rlang", 0), r(x + w - PICK, y0 + 8.0, PICK, 32.0));
+        if self.picker(k, q, client::language_name(&p.lang).unwrap_or("Leave as it is"), "", false, "") {
+            let mut v = vec![Item::new("undo", "Leave as it is", |_| bg(|| client::set_language(""))).active(p.lang.is_empty()), Item::sep()];
+            v.extend(client::LANGUAGES.iter().map(|(c, n)| Item::new("globe", *n, move |_| bg(move || client::set_language(c))).active(p.lang == *c)));
+            self.menu(q, k, v, 220.0, true);
         }
-        y = self.slabel("Frame rate", x, y, false);
+        let y0 = y;
+        y = self.srow("Channel", "Which release of Roblox to use", x, y, w, PICK);
+        let (k, q) = (id("rchan", 0), r(x + w - PICK, y0 + 8.0, PICK, 32.0));
+        let custom = if let Channel::Custom(c) = &p.channel { Some(c.clone()) } else { None };
+        let name = match &p.channel {
+            Channel::Auto => "Automatic",
+            Channel::Production => "Production",
+            Channel::Custom(_) => "Custom",
+        };
+        if self.picker(k, q, name, "", false, "") {
+            let had = custom.clone().unwrap_or_default();
+            let v = vec![
+                Item::new("refresh", "Automatic", |_| client::set_channel(Channel::Auto)).active(p.channel == Channel::Auto),
+                Item::new("check", "Production", |_| client::set_channel(Channel::Production)).active(p.channel == Channel::Production),
+                Item::new("branch", "Custom…", move |a| {
+                    a.set_field(CHAN, &had);
+                    if had.is_empty() {
+                        client::set_channel(Channel::Custom(String::new()));
+                    }
+                    a.focus_on(CHAN, false);
+                })
+                .active(custom.is_some()),
+            ];
+            self.menu(q, k, v, 190.0, true);
+        }
+        if let Some(cur) = custom {
+            let y0 = y;
+            y = self.srow("Channel name", "Needs an account Roblox gave access", x, y, w, PICK);
+            if self.focus != CHAN && self.field_text(CHAN).is_empty() && !cur.is_empty() {
+                self.set_field(CHAN, &cur);
+            }
+            let e = self.field(CHAN, r(x + w - PICK, y0 + 8.0, PICK, 32.0), fld("branch", "Channel name", 64));
+            let typed = self.field_text(CHAN).trim().to_string();
+            if (e.enter || e.blur) && typed != cur && (typed.is_empty() || client::valid_channel(&typed)) {
+                client::set_channel(Channel::Custom(typed));
+            }
+        }
+        let d = self.s.build.clone();
+        let y0 = y;
+        let sub = if d.busy && !d.status.is_empty() { d.status.as_str() } else { "Gets a fresh copy. Accounts and settings stay" };
+        y = self.srow("Force reinstall Roblox", sub, x, y, w, 150.0);
+        let label = if d.busy { format!("{}%", (d.progress.clamp(0.0, 1.0) * 100.0).round()) } else { "Force reinstall".into() };
+        let bt = btn(&label).icon("download").sm().k(K::Danger).off(d.busy);
+        let bw = self.btn_w(&bt);
+        if self.btn(id("rfix", 0), r(x + w - bw, y0 + 10.0, bw, 28.0), bt) {
+            self.confirm("Force reinstall Roblox?", &format!("A fresh copy is downloaded first. Then {} while it is swapped in.", b("every open Roblox window closes")), "Force reinstall", true, |_| client::reinstall());
+        }
+        if d.busy {
+            self.g.fill(r(x, y - 2.0, w * d.progress.clamp(0.0, 1.0), 2.0), 1.0, t0.accent);
+        }
+        y
+    }
+
+    fn tab_game(&mut self, x: f32, y: f32, w: f32) -> f32 {
+        let y = self.client_rows(x, y, w);
+        let y = self.draw_client(x, y, w);
+        let mut y = self.slabel("Performance", x, y, false);
         let max = extras::FPS_MAX.load(Relaxed);
         if self.flip("Remove frame rate cap", "Lets Roblox run as fast as your PC can", max, x, &mut y, w) {
             extras::set_fps_max(!max);
         }
-        y = self.slabel("Look and sound", x, y, false);
+        let n = extras::FLAGS.lock().unwrap().len();
+        let y0 = y;
+        y = self.srow("Fast flags", "The 18 rendering flags Roblox still accepts", x, y, w, 130.0);
+        if self.file_btn(id("flags", 0), x + w, y0 + 10.0, "flag", &if n > 0 { format!("{n} set") } else { "Configure".into() }, "") {
+            self.open(M::Flags);
+        }
+        y + 9.0 + self.note("info", "Applied to every install, Bloxstrap and Fishstrap included. Restart Roblox to see a change.", x, y + 9.0, w)
+    }
+
+    fn tab_mods(&mut self, x: f32, y: f32, w: f32) -> f32 {
+        let mut y = y;
         let f = fonts::STATE.lock().unwrap().clone();
         let y0 = y;
-        y = self.srow("Font", "One .ttf, .otf or .ttc for all in-game text", x, y, w, 230.0);
+        y = self.srow("Font", "Used for all in-game text", x, y, w, 230.0);
         if self.toggle(id("fonton", 0), x + w, y0 + 24.0, f.on, !f.has, "Use the custom font") {
             bg(move || fonts::set_on(!f.on));
         }
-        if self.file_btn(id("fontpick", 0), x + w - 36.0, y0 + 10.0, "type", if f.has { &f.name } else { "Choose…" }, if f.has { "Pick a different font file" } else { "Pick a font file" }) {
+        if self.file_btn(id("fontpick", 0), x + w - 34.0, y0 + 10.0, "type", if f.has { &f.name } else { "Choose…" }, if f.has { "Pick a different font file" } else { "Pick a font file" }) {
             self.dialogs.push(Dialog::Font);
         }
         let names = extras::MOD_NAMES.lock().unwrap().clone();
@@ -420,13 +494,26 @@ impl App {
                 self.dialogs.push(Dialog::Mod(i));
             }
         }
-        let n = extras::FLAGS.lock().unwrap().len();
-        let y0 = y;
-        y = self.srow("Fast flags", "The 18 rendering flags Roblox still accepts", x, y, w, 130.0);
-        if self.file_btn(id("flags", 0), x + w, y0 + 10.0, "flag", &if n > 0 { format!("{n} set") } else { "Configure".into() }, "") {
-            self.open(M::Flags);
-        }
         y + 9.0 + self.note("info", "Applied to every install, Bloxstrap and Fishstrap included. Restart Roblox to see a change.", x, y + 9.0, w)
+    }
+
+    fn tab_clients(&mut self, x: f32, y: f32, w: f32) -> f32 {
+        let mut y = self.slabel("Multi Instance", x, y, true);
+        let always = launch::ALWAYS.load(Relaxed);
+        if self.flip("Always on", "Turn Multi Instance on by itself every time the tool opens", always, x, &mut y, w) {
+            launch::set_always(!always);
+        }
+        y = self.slabel("Close Roblox by itself", x, y, false);
+        let ct = afk::CLOSE_TRAY.load(Relaxed);
+        if self.flip("When only in the tray", "Quits Roblox once its window is gone. Open games stay open", ct, x, &mut y, w) {
+            afk::set_close_tray(!ct);
+        }
+        y = self.slabel("Kill All", x, y, false);
+        let p = self.p.clone();
+        if self.flip("Ask first", "Kill All checks with you before closing every game", p.confirm_kill, x, &mut y, w) {
+            self.look(|p| p.confirm_kill = !p.confirm_kill);
+        }
+        y
     }
 
     fn preview(&mut self, i: usize, q: R, c: C) {
@@ -499,10 +586,10 @@ impl App {
             apply();
         }
         let y0 = y;
-        y = self.srow("Display", "", x, y, w, 230.0);
+        y = self.srow("Display", "", x, y, w, 290.0);
         let mons = arrange::monitor_labels();
         let mi = s.monitor.min(mons.len().max(1) - 1);
-        let mq = r(x + w - 230.0, y0 + 9.0, 230.0, 30.0);
+        let mq = r(x + w - 290.0, y0 + 9.0, 290.0, 30.0);
         let mk = id("armon", 0);
         if self.picker(mk, mq, mons.get(mi).map(String::as_str).unwrap_or("Main display"), "", mons.len() < 2, "") {
             let items = mons.iter().enumerate().map(|(i, n)| {
@@ -516,10 +603,6 @@ impl App {
         }
         if self.flip("Auto-arrange", "Re-tile when a Roblox window opens or closes", s.auto, x, &mut y, w) {
             arrange::change(|s| s.auto = !s.auto);
-        }
-        let cm = afk::CLOSE_MIN.load(Relaxed);
-        if self.flip("Close when minimised", "Shut any Roblox client you leave minimised for a few seconds", cm, x, &mut y, w) {
-            afk::set_close_min(!cm);
         }
         let l = if wins > 0 { format!("Arrange {}", util::plural(wins, "window")) } else { "No Roblox windows open".into() };
         if self.btn(id("arnow", 0), r(x, y + 10.0, w, 28.0), btn(&l).icon("layout").sm().k(K::Primary).off(wins == 0)) {
@@ -593,7 +676,60 @@ impl App {
     }
 
     fn tab_general(&mut self, x: f32, y: f32, w: f32) -> f32 {
-        let mut y = self.slabel("Discord", x, y, true);
+        let mut y = self.slabel("Startup and tray", x, y, true);
+        let (boot, tray) = (startup::ON.load(Relaxed), startup::TRAY.load(Relaxed));
+        if self.flip("Start with Windows", if tray { "Opens in the tray when you sign in" } else { "Opens minimised when you sign in" }, boot, x, &mut y, w) {
+            startup::set_on(!boot);
+        }
+        if self.flip("Minimise to tray", "The minimise button hides the tool next to the clock", tray, x, &mut y, w) {
+            startup::set_tray(!tray);
+        }
+        let y0 = y;
+        y = self.srow("Playtime", "Time played per game and account", x, y, w, 100.0);
+        let pb = btn("View").icon("clock").sm();
+        let pw = self.btn_w(&pb);
+        if self.btn(id("playtime", 0), r(x + w - pw, y0 + 10.0, pw, 28.0), pb) {
+            self.open(M::Playtime(0));
+        }
+        y = self.slabel("Updates", x, y, false);
+        let (n, a) = (update::NOTIFY.load(Relaxed), update::AUTO.load(Relaxed));
+        if self.flip("Ask at startup", "Offer new builds when the tool opens", n, x, &mut y, w) {
+            update::set(!n, a);
+        }
+        if self.flip("Auto-update", "Install new builds without asking", a, x, &mut y, w) {
+            update::set(n, !a);
+        }
+        let u = update::STATE.lock().unwrap().clone();
+        use update::Stage::*;
+        let l = match u.stage {
+            Checking => "Checking…".to_string(),
+            Downloading => format!("Downloading… {}%", (u.progress * 100.0) as i32),
+            Ready => "Restarting…".into(),
+            Available => "Update and restart".into(),
+            _ => "Check for updates".into(),
+        };
+        let k = if u.stage == Available { K::Primary } else { K::Normal };
+        if self.btn(id("updbtn", 0), r(x, y + 10.0, w, 28.0), btn(&l).sm().k(k).off(matches!(u.stage, Checking | Downloading | Ready))) {
+            if u.stage == Available {
+                self.run_update();
+            } else {
+                bg(update::check);
+            }
+        }
+        y += 38.0;
+        if !u.text.is_empty() {
+            let ic = match u.stage {
+                Error => "alert",
+                Current => "ok",
+                _ => "info",
+            };
+            y += 9.0 + self.note(ic, &u.text, x, y + 9.0, w);
+        }
+        y
+    }
+
+    fn tab_discord(&mut self, x: f32, y: f32, w: f32) -> f32 {
+        let mut y = y;
         let on = discord::ON.load(Relaxed);
         if self.flip("Rich Presence", "Show the game you launched, with its thumbnail", on, x, &mut y, w) {
             discord::set_on(!on);
@@ -633,40 +769,6 @@ impl App {
             let c = discord::CONNECTED.load(Relaxed);
             y += 9.0 + self.note(if c { "ok" } else { "info" }, if c { "Connected to Discord." } else { "Shows up once a game is running and Discord is open." }, x, y + 9.0, w);
         }
-        y = self.slabel("Updates", x, y, false);
-        let (n, a) = (update::NOTIFY.load(Relaxed), update::AUTO.load(Relaxed));
-        if self.flip("Ask at startup", "Offer new builds when the tool opens", n, x, &mut y, w) {
-            update::set(!n, a);
-        }
-        if self.flip("Auto-update", "Install new builds without asking", a, x, &mut y, w) {
-            update::set(n, !a);
-        }
-        let u = update::STATE.lock().unwrap().clone();
-        use update::Stage::*;
-        let l = match u.stage {
-            Checking => "Checking…".to_string(),
-            Downloading => format!("Downloading… {}%", (u.progress * 100.0) as i32),
-            Ready => "Restarting…".into(),
-            Available => "Update and restart".into(),
-            _ => "Check for updates".into(),
-        };
-        let k = if u.stage == Available { K::Primary } else { K::Normal };
-        if self.btn(id("updbtn", 0), r(x, y + 10.0, w, 28.0), btn(&l).sm().k(k).off(matches!(u.stage, Checking | Downloading | Ready))) {
-            if u.stage == Available {
-                self.run_update();
-            } else {
-                bg(update::check);
-            }
-        }
-        y += 38.0;
-        if !u.text.is_empty() {
-            let ic = match u.stage {
-                Error => "alert",
-                Current => "ok",
-                _ => "info",
-            };
-            y += 9.0 + self.note(ic, &u.text, x, y + 9.0, w);
-        }
         y
     }
 
@@ -690,14 +792,42 @@ impl App {
         );
     }
 
-    fn tab_network(&mut self, x: f32, y: f32, w: f32) -> f32 {
+    fn tab_privacy(&mut self, x: f32, y: f32, w: f32) -> f32 {
+        let mut y = y;
+        let p = self.p.clone();
+        if self.flip("Anonymous mode", "Hides names, IDs and avatars for screenshots", p.anon, x, &mut y, w) {
+            self.look(|p| p.anon = !p.anon);
+            self.replay(SWAP);
+        }
+        let y0 = y;
+        y = self.srow("Clear Roblox logins", "Signs Roblox itself out. Your saved accounts stay", x, y, w, 100.0);
+        let cb = self.cookies_busy.load(Relaxed);
+        let b2 = btn(if cb { "Clearing…" } else { "Clear" }).icon("cookie").sm().k(K::Amber).off(cb);
+        let bw = self.btn_w(&b2);
+        if self.btn(id("cookies", 0), r(x + w - bw, y0 + 10.0, bw, 28.0), b2) {
+            self.confirm(
+                "Clear Roblox cookies?",
+                &format!("This wipes the {} file for the stock Roblox client and, if installed, Bloxstrap and Fishstrap. Your browser cookies and the accounts saved in this tool are not touched.", b("RobloxCookies.dat")),
+                "Clear cookies",
+                true,
+                |a| {
+                    let f = a.cookies_busy.clone();
+                    f.store(true, Relaxed);
+                    bg(move || {
+                        launch::clear_login_files();
+                        f.store(false, Relaxed);
+                        util::touch();
+                    });
+                },
+            );
+        }
         let list = network::ADAPTERS.lock().unwrap().clone();
         let busy = network::BUSY.load(Relaxed);
         if self.net_sel.is_none_or(|i| i >= list.len()) {
             self.net_sel = list.iter().position(|a| a.active).or((!list.is_empty()).then_some(0));
         }
         let cur = self.net_sel.map(|i| (i, list[i].clone()));
-        let mut y = self.slabel("MAC address", x, y, true);
+        y = self.slabel("MAC address", x, y, false);
         let q = r(x, y, w, 34.0);
         let k = id("adapter", 0);
         let (name, mac, tip) = cur.as_ref().map(|c| (c.1.name.as_str(), c.1.mac.as_str(), c.1.desc.as_str())).unwrap_or(("No network adapters found", "", ""));
@@ -723,30 +853,7 @@ impl App {
         y += 28.0;
         y += 9.0 + self.note("info", "The adapter restarts, so your internet drops for a few seconds.", x, y + 9.0, w);
         if !self.elevated {
-            y += 9.0 + self.note("shield", "Needs administrator rights — you'll be asked to restart as admin.", x, y + 9.0, w);
-        }
-        y = self.slabel("Roblox cookies", x, y, false);
-        let y0 = y;
-        y = self.srow("Clear login files", "For stock Roblox, Bloxstrap and Fishstrap. Saved accounts stay.", x, y, w, 100.0);
-        let cb = self.cookies_busy.load(Relaxed);
-        let b2 = btn(if cb { "Clearing…" } else { "Clear" }).icon("cookie").sm().k(K::Amber).off(cb);
-        let bw = self.btn_w(&b2);
-        if self.btn(id("cookies", 0), r(x + w - bw, y0 + 10.0, bw, 28.0), b2) {
-            self.confirm(
-                "Clear Roblox cookies?",
-                &format!("This wipes the {} file for the stock Roblox client and, if installed, Bloxstrap and Fishstrap. Your browser cookies and the accounts saved in this tool are not touched.", b("RobloxCookies.dat")),
-                "Clear cookies",
-                true,
-                |a| {
-                    let f = a.cookies_busy.clone();
-                    f.store(true, Relaxed);
-                    bg(move || {
-                        launch::clear_login_files();
-                        f.store(false, Relaxed);
-                        util::touch();
-                    });
-                },
-            );
+            y += 9.0 + self.note("shield", "Needs administrator rights. You'll be asked to restart as admin.", x, y + 9.0, w);
         }
         y
     }

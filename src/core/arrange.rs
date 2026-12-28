@@ -120,6 +120,26 @@ fn windows_of(with_min: bool) -> Vec<(HWND, u32)> {
     c.out
 }
 
+pub fn with_window(pids: &[u32]) -> Vec<u32> {
+    struct Ctx<'a>(&'a [u32], Vec<u32>);
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let c = &mut *(l.0 as *mut Ctx);
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if c.0.contains(&pid) && IsWindowVisible(h).as_bool() {
+                c.1.push(pid);
+            }
+        }
+        true.into()
+    }
+    let mut c = Ctx(pids, Vec::new());
+    if !pids.is_empty() && unsafe { EnumWindows(Some(each), LPARAM(&mut c as *mut _ as isize)) }.is_err() {
+        return pids.to_vec();
+    }
+    c.1
+}
+
 pub fn handles() -> Vec<HWND> {
     windows_of(true).into_iter().map(|w| w.0).collect()
 }

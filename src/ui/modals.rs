@@ -7,6 +7,7 @@ pub enum M {
     Paste,
     Edit(i64, bool),
     Rename(i64),
+    Password(i64, u8),
     Privacy(Vec<i64>),
     Fps(Vec<i64>),
     Chrome(bool),
@@ -305,6 +306,7 @@ impl App {
             M::Paste => self.m_paste(hk, x, y, iw),
             M::Edit(a, clear) => self.m_edit(hk, *a, clear, x, y, iw),
             M::Rename(a) => self.m_rename(hk, *a, x, y, iw),
+            M::Password(a, what) => self.m_password(hk, *a, *what, x, y, iw),
             M::Privacy(ids) => {
                 let ids = ids.clone();
                 self.m_privacy(hk, &ids, x, y, iw, h)
@@ -401,6 +403,31 @@ impl App {
         self.set_field(F1, &n);
         self.open(M::Rename(a));
         self.focus_on(F1, true);
+    }
+
+    pub fn ask_password(&mut self, a: i64, what: u8) {
+        self.set_field(F1, "");
+        self.open(M::Password(a, what));
+        self.focus_on(F1, true);
+    }
+
+    fn m_password(&mut self, k: u64, a: i64, what: u8, x: f32, y: f32, w: f32) -> (bool, f32) {
+        let name = self.row(a).map(|r| self.shown(&r)).unwrap_or_default();
+        let y = self.head(x, y, w, "Save this password", &format!("Velstrap has no password for {} yet. Type it once and it stays encrypted on this PC.", b(&name)));
+        let e = self.field(F1, r(x, y, w, 34.0), edit::F { secret: true, ..fld("key", "Password", 200) });
+        let y = y + 52.0;
+        let v = self.field_text(F1);
+        let hit = self.foot(k, x, y, w, &[], &[btn("Cancel").k(K::Ghost), btn("Save and copy").k(K::Primary).off(v.is_empty())]);
+        let save = !v.is_empty() && (hit == Some(1) || e.enter);
+        if hit == Some(0) {
+            self.set_field(F1, "");
+        }
+        if save {
+            accounts::edit(a, None, Some(&v));
+            self.set_field(F1, "");
+            self.copy_from(a, what);
+        }
+        (hit.is_none() && !save, y + 34.0)
     }
 
     fn m_rename(&mut self, k: u64, a: i64, x: f32, y: f32, w: f32) -> (bool, f32) {
@@ -559,7 +586,7 @@ impl App {
             }
             return (hit != Some(0), y + 34.0);
         }
-        let y = self.badge("download", "Update available", "This copy of Vels Multi Tool is out of date. Would you like to update now? It takes a few seconds and reopens right where you are.", false, false, x, y, w) + 18.0;
+        let y = self.badge("download", "Update available", "This copy of Velstrap is out of date. Would you like to update now? It takes a few seconds and reopens right where you are.", false, false, x, y, w) + 18.0;
         let hit = self.pair(k, x, y, w, [btn("Not now").k(K::Ghost), btn("Update now").k(K::Primary)]);
         if hit == Some(1) {
             self.run_update();

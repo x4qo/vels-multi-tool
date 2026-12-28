@@ -116,7 +116,6 @@ pub enum PopKind {
     Menu(Rc<Vec<Item>>),
     Saved,
     SavedPs,
-    Client,
     Colour(bool),
 }
 
@@ -278,6 +277,7 @@ pub const PLACE_NAME: u64 = id("placeName", 0);
 pub const SEARCH: u64 = id("search", 0);
 pub const PS_LINK: u64 = id("psLink", 0);
 pub const HASH: u64 = id("verHash", 0);
+pub const CHAN: u64 = id("chanName", 0);
 pub const LIST: u64 = id("list", 0);
 pub const ENTER: u64 = id("enter", 0);
 pub const SWAP: u64 = id("swap", 0);
@@ -558,7 +558,7 @@ impl App {
         self.down != 0 || self.drag.is_some() || self.mark.is_some()
     }
     pub fn wants_second(&self) -> bool {
-        !self.toasts.is_empty() || self.place_due.is_some() || self.modals.iter().any(|m| m.gone.is_none() && matches!(m.m, M::Settings) && self.tab == 3)
+        !self.toasts.is_empty() || self.place_due.is_some() || self.modals.iter().any(|m| m.gone.is_none() && matches!(m.m, M::Settings) && self.tab == settings::AFK_TAB)
     }
     pub fn quiet(&self) -> bool {
         !self.moving && !self.slow && self.pop.is_none()
@@ -1045,7 +1045,6 @@ impl App {
             PopKind::Menu(items) => self.draw_menu(&items, v.x, y0, v.w),
             PopKind::Saved => self.draw_saved(v.x, y0, v.w),
             PopKind::SavedPs => self.draw_saved_ps(v.x, y0, v.w),
-            PopKind::Client => self.draw_client(v.x, y0, v.w),
             PopKind::Colour(accent) => self.draw_colour(accent, v.x, y0, v.w),
         };
         self.scroll_end(hk, end - y0, q.right() - 10.0);

@@ -101,16 +101,16 @@ impl<'a> B<'a> {
         self.tip = s;
         self
     }
+    pub fn chev(mut self) -> Self {
+        self.chev = true;
+        self
+    }
     pub fn count(mut self, n: usize) -> Self {
         self.count = Some(n);
         self
     }
     pub fn join(mut self, j: i8) -> Self {
         self.join = j;
-        self
-    }
-    pub fn chev(mut self) -> Self {
-        self.chev = true;
         self
     }
 }

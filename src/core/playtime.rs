@@ -139,13 +139,17 @@ fn file() -> &'static PathBuf {
         if dry() {
             return beside;
         }
-        let Some(dir) = env_path("APPDATA").map(|p| p.join("VelsMultiTool")) else { return beside };
+        let Some(root) = env_path("APPDATA") else { return beside };
+        let dir = root.join("Velstrap");
         if std::fs::create_dir_all(&dir).is_err() {
             return beside;
         }
         let p = dir.join("playtime.dat");
-        if !p.exists() && beside.exists() {
-            copy(&beside, &p);
+        let before = root.join("VelsMultiTool").join("playtime.dat");
+        if !p.exists()
+            && let Some(from) = [before, beside].iter().find(|f| f.exists())
+        {
+            copy(from, &p);
         }
         p
     });

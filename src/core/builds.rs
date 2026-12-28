@@ -1,6 +1,6 @@
 use super::util::*;
 use super::{http, proc};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 #[derive(Clone, Default)]
@@ -21,9 +21,10 @@ pub struct State {
 
 pub static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 
-const PACKAGES: [(&str, &str); 20] = [
+const PACKAGES: [(&str, &str); 21] = [
     ("RobloxApp.zip", ""),
     ("WebView2.zip", ""),
+    ("WebView2RuntimeInstaller.zip", "WebView2RuntimeInstaller"),
     ("shaders.zip", "shaders"),
     ("ssl.zip", "ssl"),
     ("content-avatar.zip", "content/avatar"),
@@ -128,7 +129,7 @@ pub fn fetch_versions() {
     touch();
 }
 
-fn status(text: &str, p: f32) {
+pub fn status(text: &str, p: f32) {
     let mut s = STATE.lock().unwrap();
     let step = (s.progress * 200.0) as i32 != (p * 200.0) as i32 || s.status != text;
     s.status = text.to_string();
@@ -146,15 +147,32 @@ pub enum Want {
     Hash(String),
 }
 
+pub fn claim() -> bool {
+    let mut s = STATE.lock().unwrap();
+    if s.busy {
+        drop(s);
+        log("[!] A Roblox download is already running.");
+        return false;
+    }
+    s.busy = true;
+    drop(s);
+    touch();
+    true
+}
+
+pub fn release() {
+    let mut s = STATE.lock().unwrap();
+    s.busy = false;
+    s.status.clear();
+    s.progress = 0.0;
+    s.downloaded = scan();
+    drop(s);
+    touch();
+}
+
 pub fn download(want: Want) {
-    {
-        let mut s = STATE.lock().unwrap();
-        if s.busy {
-            drop(s);
-            log("[!] A build download is already running.");
-            return;
-        }
-        s.busy = true;
+    if !claim() {
+        return;
     }
     bg(move || {
         let hash = match want {
@@ -167,13 +185,7 @@ pub fn download(want: Want) {
             }
         };
         let r = if hash.is_empty() { Err("[!] WEAO did not report that Windows version.".to_string()) } else { install(&hash) };
-        {
-            let mut s = STATE.lock().unwrap();
-            s.busy = false;
-            s.status.clear();
-            s.progress = 0.0;
-            s.downloaded = scan();
-        }
+        release();
         match r {
             Ok(()) => set_active(&hash),
             Err(e) => log(e),
@@ -189,34 +201,46 @@ fn install(hash: &str) -> Result<(), String> {
     if dir.join(proc::ROBLOX).exists() {
         return Ok(());
     }
-    status("Fetching manifest...", 0.02);
-    let base = format!("https://setup.rbxcdn.com/{hash}-");
-    let manifest = String::from_utf8_lossy(&http::download(&format!("{base}rbxPkgManifest.txt"))).into_owned();
-    if manifest.is_empty() {
-        return Err(format!("[!] No deployment found for {hash} - check the hash on rdd.weao.gg."));
+    let r = unpack(hash, &[format!("https://setup.rbxcdn.com/{hash}-")], &dir, false);
+    if r.is_ok() {
+        log(format!("[v] Installed {hash}."));
     }
+    r
+}
+
+pub fn unpack(hash: &str, bases: &[String], dir: &Path, updater: bool) -> Result<(), String> {
+    status("Fetching manifest...", 0.02);
+    let found = bases.iter().find_map(|b| Some((b, http::download(&format!("{b}rbxPkgManifest.txt")))).filter(|m| !m.1.is_empty()));
+    let Some((base, manifest)) = found else {
+        return Err(format!("[!] No deployment found for {hash} - check the hash on rdd.weao.gg."));
+    };
+    let manifest = String::from_utf8_lossy(&manifest).into_owned();
     let packs: Vec<_> = manifest.lines().filter_map(|l| PACKAGES.iter().find(|p| p.0 == l.trim())).collect();
     if packs.is_empty() {
         return Err(format!("[!] The manifest for {hash} had no player packages (wrong binary type?)."));
     }
     let tmp = dir.join("_pkg");
     let _ = std::fs::create_dir_all(&tmp);
-    let r = fetch_all(&dir, &tmp, &base, &packs).and_then(|()| {
+    let r = fetch_all(dir, &tmp, base, &packs).and_then(|()| {
+        let name = "RobloxPlayerInstaller.exe";
+        if updater && manifest.lines().any(|l| l.trim() == name) {
+            status("Downloading the Roblox updater...", 0.95);
+            if !http::download_file(&format!("{base}{name}"), &dir.join(name), |_| {}) {
+                return Err("[!] Failed to download the Roblox updater - aborting.".into());
+            }
+        }
         let _ = std::fs::remove_dir_all(&tmp);
         let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<Settings>\r\n\t<ContentFolder>content</ContentFolder>\r\n\t<BaseUrl>http://www.roblox.com</BaseUrl>\r\n</Settings>\r\n";
         let _ = std::fs::write(dir.join("AppSettings.xml"), xml);
         if dir.join(proc::ROBLOX).exists() { Ok(()) } else { Err(format!("[!] {hash} unpacked without a player executable - removing it.")) }
     });
-    match &r {
-        Ok(()) => log(format!("[v] Installed {hash}.")),
-        Err(_) => {
-            let _ = std::fs::remove_dir_all(&dir);
-        }
+    if r.is_err() {
+        let _ = std::fs::remove_dir_all(dir);
     }
     r
 }
 
-fn fetch_all(dir: &std::path::Path, tmp: &std::path::Path, base: &str, packs: &[&(&str, &str)]) -> Result<(), String> {
+fn fetch_all(dir: &Path, tmp: &Path, base: &str, packs: &[&(&str, &str)]) -> Result<(), String> {
     let n = packs.len();
     let slice = 0.9 / n as f32;
     for (i, (name, to)) in packs.iter().enumerate() {
